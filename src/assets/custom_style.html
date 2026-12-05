@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>오버레이 커스텀 스타일</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #141418;
+    --panel: #1e1e24;
+    --border: rgba(255, 255, 255, 0.10);
+    --text: #f3f4f6;
+    --muted: #a1a1aa;
+    --accent: #ff2e55;
+    --accent-hover: #ff476a;
+  }
+
+  * {
+    box-sizing: border-box;
+    user-select: none;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "Segoe UI", "Malgun Gothic", sans-serif;
+    overflow: hidden;
+  }
+
+  .wrap {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    padding: 18px 20px 16px;
+    gap: 12px;
+  }
+
+  .header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+
+  .header h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+
+  .header .hint {
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 13px 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .section-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--muted);
+    letter-spacing: 0.02em;
+    margin-bottom: -2px;
+  }
+
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .row label {
+    font-size: 13px;
+    font-weight: 600;
+    min-width: 96px;
+    color: #e4e4e7;
+  }
+
+  .color-group {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+    justify-content: flex-end;
+  }
+
+  input[type="color"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 34px;
+    height: 28px;
+    padding: 0;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    border-radius: 7px;
+    background: transparent;
+    cursor: pointer;
+    overflow: hidden;
+  }
+
+  input[type="color"]::-webkit-color-swatch-wrapper {
+    padding: 0;
+  }
+
+  input[type="color"]::-webkit-color-swatch {
+    border: none;
+    border-radius: 6px;
+  }
+
+  .hex-input {
+    width: 88px;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: #121216;
+    color: var(--text);
+    font-family: Consolas, monospace;
+    font-size: 12.5px;
+    text-transform: uppercase;
+    user-select: text;
+    outline: none;
+  }
+
+  .hex-input:focus {
+    border-color: var(--accent);
+  }
+
+  .slider-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+  }
+
+  input[type="range"] {
+    flex: 1;
+    accent-color: var(--accent);
+    cursor: pointer;
+    height: 5px;
+  }
+
+  .num-input {
+    width: 64px;
+    height: 28px;
+    padding: 0 6px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: #121216;
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 600;
+    text-align: right;
+    user-select: text;
+    outline: none;
+  }
+
+  .num-input:focus {
+    border-color: var(--accent);
+  }
+
+  .unit {
+    font-size: 12px;
+    color: var(--muted);
+    min-width: 18px;
+  }
+
+  .ratio-group {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    flex: 1;
+  }
+
+  .ratio-preset {
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: #121216;
+    color: #d4d4d8;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .ratio-preset:hover {
+    background: #27272e;
+  }
+
+  .ratio-preset.active {
+    background: var(--accent);
+    border-color: transparent;
+    color: #ffffff;
+  }
+
+  .ratio-input {
+    width: 44px;
+    height: 28px;
+    padding: 0 5px;
+    border-radius: 7px;
+    border: 1px solid var(--border);
+    background: #121216;
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 600;
+    text-align: center;
+    user-select: text;
+    outline: none;
+  }
+
+  .ratio-input:focus {
+    border-color: var(--accent);
+  }
+
+  .ratio-sep {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--muted);
+  }
+
+  .footer {
+    margin-top: auto;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding-top: 2px;
+  }
+
+  button {
+    height: 34px;
+    padding: 0 16px;
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid var(--border);
+    transition: background 0.15s, border-color 0.15s;
+  }
+
+  .btn-secondary {
+    background: #27272e;
+    color: #e4e4e7;
+  }
+
+  .btn-secondary:hover {
+    background: #32323c;
+  }
+
+  .btn-primary {
+    background: var(--accent);
+    border-color: transparent;
+    color: #ffffff;
+    min-width: 88px;
+  }
+
+  .btn-primary:hover {
+    background: var(--accent-hover);
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="header">
+      <h1>오버레이 커스텀 스타일</h1>
+      <span class="hint">변경 사항이 즉시 반영됩니다</span>
+    </div>
+
+    <div class="card">
+      <div class="section-title">색상 및 투명도</div>
+
+      <div class="row">
+        <label for="bgColor">배경 색상</label>
+        <div class="color-group">
+          <input id="bgColor" type="color" value="#121216">
+          <input id="bgColorHex" class="hex-input" type="text" maxlength="7" value="#121216">
+        </div>
+      </div>
+
+      <div class="row">
+        <label for="bgOpacity">배경 투명도</label>
+        <div class="slider-group">
+          <input id="bgOpacity" type="range" min="0" max="100" step="1" value="72">
+          <input id="bgOpacityNum" class="num-input" type="number" min="0" max="100" value="72">
+          <span class="unit">%</span>
+        </div>
+      </div>
+
+      <div class="row">
+        <label for="textColor">텍스트 색상</label>
+        <div class="color-group">
+          <input id="textColor" type="color" value="#FFFFFF">
+          <input id="textColorHex" class="hex-input" type="text" maxlength="7" value="#FFFFFF">
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="section-title">크기 설정</div>
+
+      <div class="row">
+        <label for="thumbSize">썸네일 크기</label>
+        <div class="slider-group">
+          <input id="thumbSize" type="range" min="32" max="120" step="1" value="62">
+          <input id="thumbSizeNum" class="num-input" type="number" min="32" max="120" value="62">
+          <span class="unit">px</span>
+        </div>
+      </div>
+
+      <div class="row">
+        <label for="thumbRatioW">썸네일 비율</label>
+        <div class="ratio-group">
+          <button class="ratio-preset" type="button" data-rw="1" data-rh="1">1:1</button>
+          <button class="ratio-preset" type="button" data-rw="4" data-rh="3">4:3</button>
+          <button class="ratio-preset" type="button" data-rw="16" data-rh="9">16:9</button>
+          <input id="thumbRatioW" class="ratio-input" type="number" min="1" max="32" value="1" title="가로 비율">
+          <span class="ratio-sep">:</span>
+          <input id="thumbRatioH" class="ratio-input" type="number" min="1" max="32" value="1" title="세로 비율">
+        </div>
+      </div>
+
+      <div class="row">
+        <label for="overlayWidth">오버레이 너비</label>
+        <div class="slider-group">
+          <input id="overlayWidth" type="range" min="380" max="1000" step="2" value="600">
+          <input id="overlayWidthNum" class="num-input" type="number" min="380" max="1000" value="600">
+          <span class="unit">px</span>
+        </div>
+      </div>
+
+      <div class="row">
+        <label for="overlayHeight">오버레이 높이</label>
+        <div class="slider-group">
+          <input id="overlayHeight" type="range" min="76" max="180" step="2" value="108">
+          <input id="overlayHeightNum" class="num-input" type="number" min="76" max="180" value="108">
+          <span class="unit">px</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="footer">
+      <button id="resetBtn" class="btn-secondary" type="button">기본값 초기화</button>
+      <button id="closeBtn" class="btn-primary" type="button">닫기</button>
+    </div>
+  </div>
+
+<script>
+  const DEFAULTS = {
+    bgColor: "#121216",
+    bgOpacity: 72,
+    textColor: "#FFFFFF",
+    thumbSize: 62,
+    thumbRatioW: 1,
+    thumbRatioH: 1,
+    width: 600,
+    height: 108,
+  };
+
+  const INIT = __INITIAL_STYLE_JSON__;
+
+  const els = {
+    bgColor: document.getElementById("bgColor"),
+    bgColorHex: document.getElementById("bgColorHex"),
+    bgOpacity: document.getElementById("bgOpacity"),
+    bgOpacityNum: document.getElementById("bgOpacityNum"),
+    textColor: document.getElementById("textColor"),
+    textColorHex: document.getElementById("textColorHex"),
+    thumbSize: document.getElementById("thumbSize"),
+    thumbSizeNum: document.getElementById("thumbSizeNum"),
+    thumbRatioW: document.getElementById("thumbRatioW"),
+    thumbRatioH: document.getElementById("thumbRatioH"),
+    ratioPresets: Array.from(document.querySelectorAll(".ratio-preset")),
+    overlayWidth: document.getElementById("overlayWidth"),
+    overlayWidthNum: document.getElementById("overlayWidthNum"),
+    overlayHeight: document.getElementById("overlayHeight"),
+    overlayHeightNum: document.getElementById("overlayHeightNum"),
+    resetBtn: document.getElementById("resetBtn"),
+    closeBtn: document.getElementById("closeBtn"),
+  };
+
+  function normalizeHex(val, fallback) {
+    if (typeof val !== "string") return fallback;
+    let s = val.trim();
+    if (!s.startsWith("#")) s = "#" + s;
+    if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toUpperCase();
+    if (/^#[0-9a-fA-F]{3}$/.test(s)) {
+      return ("#" + s[1] + s[1] + s[2] + s[2] + s[3] + s[3]).toUpperCase();
+    }
+    return fallback;
+  }
+
+  function clampInt(val, min, max, fallback) {
+    const n = parseInt(val, 10);
+    if (Number.isNaN(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  }
+
+  function updateRatioPresetButtons() {
+    const rw = clampInt(els.thumbRatioW.value, 1, 32, DEFAULTS.thumbRatioW);
+    const rh = clampInt(els.thumbRatioH.value, 1, 32, DEFAULTS.thumbRatioH);
+    for (const btn of els.ratioPresets) {
+      const bw = parseInt(btn.dataset.rw, 10);
+      const bh = parseInt(btn.dataset.rh, 10);
+      btn.classList.toggle("active", rw * bh === rh * bw);
+    }
+  }
+
+  function applyToInputs(st) {
+    const bg = normalizeHex(st.bgColor, DEFAULTS.bgColor);
+    const tc = normalizeHex(st.textColor, DEFAULTS.textColor);
+    const op = clampInt(st.bgOpacity, 0, 100, DEFAULTS.bgOpacity);
+    const th = clampInt(st.thumbSize, 32, 120, DEFAULTS.thumbSize);
+    const rw = clampInt(st.thumbRatioW, 1, 32, DEFAULTS.thumbRatioW);
+    const rh = clampInt(st.thumbRatioH, 1, 32, DEFAULTS.thumbRatioH);
+    const w = clampInt(st.width, 380, 1000, DEFAULTS.width);
+    const h = clampInt(st.height, 76, 180, DEFAULTS.height);
+
+    els.bgColor.value = bg;
+    els.bgColorHex.value = bg;
+    els.textColor.value = tc;
+    els.textColorHex.value = tc;
+    els.bgOpacity.value = op;
+    els.bgOpacityNum.value = op;
+    els.thumbSize.value = th;
+    els.thumbSizeNum.value = th;
+    els.thumbRatioW.value = rw;
+    els.thumbRatioH.value = rh;
+    updateRatioPresetButtons();
+    els.overlayWidth.value = w;
+    els.overlayWidthNum.value = w;
+    els.overlayHeight.value = h;
+    els.overlayHeightNum.value = h;
+  }
+
+  function collectStyle() {
+    return {
+      bgColor: normalizeHex(els.bgColor.value, DEFAULTS.bgColor),
+      bgOpacity: clampInt(els.bgOpacity.value, 0, 100, DEFAULTS.bgOpacity),
+      textColor: normalizeHex(els.textColor.value, DEFAULTS.textColor),
+      thumbSize: clampInt(els.thumbSize.value, 32, 120, DEFAULTS.thumbSize),
+      thumbRatioW: clampInt(els.thumbRatioW.value, 1, 32, DEFAULTS.thumbRatioW),
+      thumbRatioH: clampInt(els.thumbRatioH.value, 1, 32, DEFAULTS.thumbRatioH),
+      width: clampInt(els.overlayWidth.value, 380, 1000, DEFAULTS.width),
+      height: clampInt(els.overlayHeight.value, 76, 180, DEFAULTS.height),
+    };
+  }
+
+  function send(msg) {
+    try {
+      if (window.ipc && typeof window.ipc.postMessage === "function") {
+        window.ipc.postMessage(JSON.stringify(msg));
+      }
+    } catch (_) {}
+  }
+
+  let emitTimer = null;
+  function emitUpdate(immediate) {
+    const payload = { type: "update", style: collectStyle() };
+    if (immediate) {
+      if (emitTimer) {
+        clearTimeout(emitTimer);
+        emitTimer = null;
+      }
+      send(payload);
+      return;
+    }
+    if (emitTimer) return;
+    emitTimer = setTimeout(() => {
+      emitTimer = null;
+      send({ type: "update", style: collectStyle() });
+    }, 16);
+  }
+
+  function bindColor(picker, hexInput, fallback) {
+    picker.addEventListener("input", () => {
+      hexInput.value = picker.value.toUpperCase();
+      emitUpdate(false);
+    });
+    hexInput.addEventListener("input", () => {
+      const normalized = normalizeHex(hexInput.value, null);
+      if (normalized) {
+        picker.value = normalized;
+        emitUpdate(true);
+      }
+    });
+    hexInput.addEventListener("blur", () => {
+      const normalized = normalizeHex(hexInput.value, fallback);
+      picker.value = normalized;
+      hexInput.value = normalized;
+    });
+  }
+
+  function bindRange(rangeEl, numEl, min, max, fallback) {
+    rangeEl.addEventListener("input", () => {
+      numEl.value = rangeEl.value;
+      emitUpdate(false);
+    });
+    rangeEl.addEventListener("change", () => {
+      numEl.value = rangeEl.value;
+      emitUpdate(true);
+    });
+    numEl.addEventListener("input", () => {
+      const v = clampInt(numEl.value, min, max, null);
+      if (v !== null) {
+        rangeEl.value = v;
+        emitUpdate(true);
+      }
+    });
+    numEl.addEventListener("blur", () => {
+      const v = clampInt(numEl.value, min, max, fallback);
+      rangeEl.value = v;
+      numEl.value = v;
+      emitUpdate(true);
+    });
+  }
+
+  applyToInputs(INIT || DEFAULTS);
+  window.__applyCustomStyle = applyToInputs;
+
+  bindColor(els.bgColor, els.bgColorHex, DEFAULTS.bgColor);
+  bindColor(els.textColor, els.textColorHex, DEFAULTS.textColor);
+  bindRange(els.bgOpacity, els.bgOpacityNum, 0, 100, DEFAULTS.bgOpacity);
+  bindRange(els.thumbSize, els.thumbSizeNum, 32, 120, DEFAULTS.thumbSize);
+  bindRange(els.overlayWidth, els.overlayWidthNum, 380, 1000, DEFAULTS.width);
+  bindRange(els.overlayHeight, els.overlayHeightNum, 76, 180, DEFAULTS.height);
+
+  for (const btn of els.ratioPresets) {
+    btn.addEventListener("click", () => {
+      els.thumbRatioW.value = btn.dataset.rw;
+      els.thumbRatioH.value = btn.dataset.rh;
+      updateRatioPresetButtons();
+      emitUpdate(true);
+    });
+  }
+
+  for (const inputEl of [els.thumbRatioW, els.thumbRatioH]) {
+    inputEl.addEventListener("input", () => {
+      const v = clampInt(inputEl.value, 1, 32, null);
+      if (v !== null) {
+        updateRatioPresetButtons();
+        emitUpdate(true);
+      }
+    });
+    inputEl.addEventListener("blur", () => {
+      inputEl.value = clampInt(inputEl.value, 1, 32, 1);
+      updateRatioPresetButtons();
+      emitUpdate(true);
+    });
+  }
+
+  els.resetBtn.addEventListener("click", () => {
+    applyToInputs(DEFAULTS);
+    emitUpdate(true);
+  });
+
+  els.closeBtn.addEventListener("click", () => {
+    emitUpdate(true);
+    send({ type: "close" });
+  });
+</script>
+</body>
+</html>

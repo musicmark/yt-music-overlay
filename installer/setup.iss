@@ -1,5 +1,5 @@
 ﻿#define MyAppName "YT Music Overlay"
-#define MyAppVersion "0.1.0"
+#define MyAppVersion "0.2.0"
 #define MyAppPublisher "musicmark"
 #define MyAppURL "https://github.com/musicmark/yt-music-overlay"
 #define MyAppExeName "yt-music-overlay.exe"

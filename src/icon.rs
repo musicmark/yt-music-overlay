@@ -37,7 +37,7 @@ pub fn generate_rgba_icon() -> (Vec<u8>, u32, u32) {
             };
 
             // Centered play triangle: x in [-3.2, 5.2], |y| <= (5.2 - x) * 0.62
-            let in_tri = fx >= -3.2 && fx <= 5.2 && fy.abs() <= (5.2 - fx) * 0.62;
+            let in_tri = (-3.2..=5.2).contains(&fx) && fy.abs() <= (5.2 - fx) * 0.62;
             let white_blend = if in_tri { 1.0 } else { ring_cov };
 
             r = r * (1.0 - white_blend) + 255.0 * white_blend;

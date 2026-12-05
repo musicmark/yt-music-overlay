@@ -6,7 +6,7 @@ mod icon;
 mod overlay_d2d;
 mod updater;
 
-use config::AppConfig;
+use config::{AppConfig, CustomStyle};
 use overlay_d2d::{
     cursor_pos_in_window_dip, fetch_rounded_bgra_art, set_click_through, D2DOverlay, HitRegion,
     OverlayPrompt, OverlayRenderState, TrackState,
@@ -36,6 +36,7 @@ use wry::{
 };
 
 const YTM_BRIDGE_JS: &str = include_str!("assets/ytm_bridge.js");
+const CUSTOM_STYLE_HTML: &str = include_str!("assets/custom_style.html");
 const YTM_URL: &str = "https://music.youtube.com";
 const DEFAULT_SIGN_IN_URL: &str =
     "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F";
@@ -52,6 +53,7 @@ const BROWSER_ARGS: &str = "--autoplay-policy=no-user-gesture-required \
 #[derive(Debug)]
 enum UserEvent {
     YtmIpc(String),
+    CustomStyleIpc(String),
     Menu(MenuEvent),
     Tray(TrayIconEvent),
     ArtLoaded {
@@ -86,6 +88,13 @@ enum YtmMessage {
     PageUrl(PageUrlPayload),
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum CustomStyleMessage {
+    Update { style: CustomStyle },
+    Close,
+}
+
 struct MenuIds {
     ctx_toggle_ytm: MenuId,
     ctx_play_pause: MenuId,
@@ -101,6 +110,7 @@ struct MenuIds {
     ctx_size_compact: MenuId,
     ctx_size_normal: MenuId,
     ctx_size_large: MenuId,
+    ctx_style_custom: MenuId,
     ctx_reset_pos: MenuId,
     ctx_reload_ytm: MenuId,
     ctx_quit: MenuId,
@@ -147,6 +157,11 @@ fn default_overlay_position(window: &Window) -> PhysicalPosition<i32> {
         return PhysicalPosition::new(pos.x + margin, pos.y + margin);
     }
     PhysicalPosition::new(24, 24)
+}
+
+fn is_trusted_sign_in_url(url: &str) -> bool {
+    url.starts_with("https://accounts.google.com/")
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
 fn send_ytm_control(ytm_webview: &WebView, action: &str, value: Option<f64>) {
@@ -232,7 +247,7 @@ fn main() {
         .with_title("YouTube Music")
         .with_inner_size(LogicalSize::new(cfg.ytm_width as f64, cfg.ytm_height as f64))
         .with_visible(false)
-        .with_window_icon(win_icon)
+        .with_window_icon(win_icon.clone())
         .build(&event_loop)
         .expect("Failed to create YouTube Music window");
 
@@ -251,6 +266,31 @@ fn main() {
 
     // Start in Low memory usage level while YT Music window is hidden
     let _ = ytm_webview.set_memory_usage_level(MemoryUsageLevel::Low);
+
+    // 2b. Pre-create hidden Custom Style window reusing the exact same WebView2 environment
+    //     (must be created before event_loop.run to avoid re-entrant message pump panic in tao)
+    let custom_window = WindowBuilder::new()
+        .with_title("오버레이 커스텀 스타일")
+        .with_inner_size(LogicalSize::new(430.0, 524.0))
+        .with_visible(false)
+        .with_resizable(false)
+        .with_window_icon(win_icon)
+        .build(&event_loop)
+        .expect("Failed to create custom style window");
+
+    let init_custom_json =
+        serde_json::to_string(&cfg.custom_style).unwrap_or_else(|_| "{}".to_string());
+    let custom_html = CUSTOM_STYLE_HTML.replace("__INITIAL_STYLE_JSON__", &init_custom_json);
+    let custom_proxy = proxy.clone();
+    let custom_webview = WebViewBuilder::new_with_web_context(&mut web_context)
+        .with_environment(ytm_webview.environment())
+        .with_html(&custom_html)
+        .with_ipc_handler(move |req| {
+            let _ = custom_proxy.send_event(UserEvent::CustomStyleIpc(req.into_body()));
+        })
+        .build(&custom_window)
+        .expect("Failed to create custom style WebView");
+    let _ = custom_webview.set_memory_usage_level(MemoryUsageLevel::Low);
 
     let mut ytm_visible = false;
     let mut overlay_visible = true;
@@ -296,17 +336,12 @@ fn main() {
     let ctx_bg_transparent = CheckMenuItem::new(
         "완전 투명",
         true,
-        cfg.bg_style == "transparent" || (cfg.bg_style != "dark" && cfg.bg_style != "light"),
+        cfg.bg_style == "transparent"
+            || (cfg.bg_style != "dark" && cfg.bg_style != "light" && cfg.bg_style != "custom"),
         None,
     );
     let ctx_bg_dark = CheckMenuItem::new("반투명 다크", true, cfg.bg_style == "dark", None);
     let ctx_bg_light = CheckMenuItem::new("반투명 라이트", true, cfg.bg_style == "light", None);
-    let ctx_bg_submenu = Submenu::with_items(
-        "배경 스타일",
-        true,
-        &[&ctx_bg_transparent, &ctx_bg_dark, &ctx_bg_light],
-    )
-    .expect("Failed to build bg submenu");
 
     let ctx_size_compact =
         CheckMenuItem::new("작게 (Compact)", true, cfg.overlay_size == "compact", None);
@@ -314,17 +349,31 @@ fn main() {
         "기본 (Normal)",
         true,
         cfg.overlay_size == "normal"
-            || (cfg.overlay_size != "compact" && cfg.overlay_size != "large"),
+            || (cfg.overlay_size != "compact"
+                && cfg.overlay_size != "large"
+                && cfg.overlay_size != "custom"),
         None,
     );
     let ctx_size_large =
         CheckMenuItem::new("크게 (Large)", true, cfg.overlay_size == "large", None);
-    let ctx_size_submenu = Submenu::with_items(
-        "오버레이 크기",
+    let ctx_style_custom =
+        CheckMenuItem::new("커스텀...", true, cfg.is_custom_style(), None);
+    let ctx_style_submenu = Submenu::with_items(
+        "오버레이 스타일",
         true,
-        &[&ctx_size_compact, &ctx_size_normal, &ctx_size_large],
+        &[
+            &ctx_bg_transparent,
+            &ctx_bg_dark,
+            &ctx_bg_light,
+            &PredefinedMenuItem::separator(),
+            &ctx_size_compact,
+            &ctx_size_normal,
+            &ctx_size_large,
+            &PredefinedMenuItem::separator(),
+            &ctx_style_custom,
+        ],
     )
-    .expect("Failed to build size submenu");
+    .expect("Failed to build overlay style submenu");
 
     let ctx_reset_pos = MenuItem::new("오버레이 위치 초기화", true, None);
     let ctx_reload_ytm = MenuItem::new("YT Music 새로고침", true, None);
@@ -341,8 +390,7 @@ fn main() {
         &ctx_lock_pos,
         &ctx_click_through,
         &ctx_auto_start,
-        &ctx_bg_submenu,
-        &ctx_size_submenu,
+        &ctx_style_submenu,
         &ctx_reset_pos,
         &ctx_reload_ytm,
         &PredefinedMenuItem::separator(),
@@ -400,6 +448,7 @@ fn main() {
         ctx_size_compact: ctx_size_compact.id().clone(),
         ctx_size_normal: ctx_size_normal.id().clone(),
         ctx_size_large: ctx_size_large.id().clone(),
+        ctx_style_custom: ctx_style_custom.id().clone(),
         ctx_reset_pos: ctx_reset_pos.id().clone(),
         ctx_reload_ytm: ctx_reload_ytm.id().clone(),
         ctx_quit: ctx_quit.id().clone(),
@@ -417,6 +466,7 @@ fn main() {
 
     let overlay_id = overlay_window.id();
     let ytm_id = ytm_window.id();
+    let custom_id = custom_window.id();
 
     // Live UI & auth interaction state
     let mut track = TrackState::default();
@@ -476,6 +526,7 @@ fn main() {
         track: &track,
         bg_style: &cfg.bg_style,
         size_mode: &cfg.overlay_size,
+        custom_style: &cfg.custom_style,
         hover: hover_region,
         pointer_in_card: false,
         click_through_bg: cfg.click_through_bg,
@@ -495,6 +546,24 @@ fn main() {
         *control_flow = ControlFlow::Wait;
         let mut needs_redraw = false;
 
+        let sync_style_checks = |c: &AppConfig| {
+            ctx_bg_transparent.set_checked(
+                c.bg_style == "transparent"
+                    || (c.bg_style != "dark" && c.bg_style != "light" && c.bg_style != "custom"),
+            );
+            ctx_bg_dark.set_checked(c.bg_style == "dark");
+            ctx_bg_light.set_checked(c.bg_style == "light");
+            ctx_size_compact.set_checked(c.overlay_size == "compact");
+            ctx_size_normal.set_checked(
+                c.overlay_size == "normal"
+                    || (c.overlay_size != "compact"
+                        && c.overlay_size != "large"
+                        && c.overlay_size != "custom"),
+            );
+            ctx_size_large.set_checked(c.overlay_size == "large");
+            ctx_style_custom.set_checked(c.is_custom_style());
+        };
+
         match event {
             Event::WindowEvent {
                 window_id,
@@ -502,7 +571,10 @@ fn main() {
                 ..
             } => match win_event {
                 WindowEvent::CloseRequested => {
-                    if window_id == ytm_id {
+                    if window_id == custom_id {
+                        custom_window.set_visible(false);
+                        let _ = custom_webview.set_memory_usage_level(MemoryUsageLevel::Low);
+                    } else if window_id == ytm_id {
                         set_ytm_visibility(
                             false,
                             &mut ytm_visible,
@@ -567,7 +639,7 @@ fn main() {
                     } else {
                         OverlayPrompt::None
                     };
-                    let lay = overlay_d2d.layout(&cfg.overlay_size);
+                    let lay = overlay_d2d.layout(&cfg.overlay_size, &cfg.custom_style);
                     let new_hover = lay.hit_test(x, y, prompt);
                     if new_hover != hover_region {
                         hover_region = new_hover;
@@ -598,7 +670,7 @@ fn main() {
                     if window_id == overlay_id && !needs_login && available_update.is_none() =>
                 {
                     if let Some((x, y)) = cursor_dip {
-                        let lay = overlay_d2d.layout(&cfg.overlay_size);
+                        let lay = overlay_d2d.layout(&cfg.overlay_size, &cfg.custom_style);
                         let vr = lay.vol_row;
                         if x >= vr.left && x <= vr.right && y >= vr.top && y <= vr.bottom {
                             let dy = match delta {
@@ -636,7 +708,7 @@ fn main() {
                                 } else {
                                     OverlayPrompt::None
                                 };
-                                let lay = overlay_d2d.layout(&cfg.overlay_size);
+                                let lay = overlay_d2d.layout(&cfg.overlay_size, &cfg.custom_style);
                                 match lay.hit_test(x, y, prompt) {
                                     HitRegion::BtnUpdate => {
                                         if let Some(info) = available_update.take() {
@@ -706,21 +778,20 @@ fn main() {
                                     }
                                     HitRegion::AlbumArt if !cfg.click_through_bg => {
                                         let now = Instant::now();
-                                        if let Some(prev) = last_art_click {
-                                            if now.duration_since(prev)
+                                        if let Some(prev) = last_art_click
+                                            && now.duration_since(prev)
                                                 <= Duration::from_millis(420)
-                                            {
-                                                last_art_click = None;
-                                                set_ytm_visibility(
-                                                    true,
-                                                    &mut ytm_visible,
-                                                    &ytm_window,
-                                                    &ytm_webview,
-                                                    &ctx_toggle_ytm,
-                                                    &tray_toggle_ytm,
-                                                );
-                                                return;
-                                            }
+                                        {
+                                            last_art_click = None;
+                                            set_ytm_visibility(
+                                                true,
+                                                &mut ytm_visible,
+                                                &ytm_window,
+                                                &ytm_webview,
+                                                &ctx_toggle_ytm,
+                                                &tray_toggle_ytm,
+                                            );
+                                            return;
                                         }
                                         last_art_click = Some(now);
                                         if !cfg.position_locked {
@@ -811,8 +882,10 @@ fn main() {
 
                             YtmMessage::AuthStatus(auth) => {
                                 if !auth.logged_in {
-                                    if !auth.sign_in_url.is_empty() {
+                                    if is_trusted_sign_in_url(&auth.sign_in_url) {
                                         login_url = auth.sign_in_url;
+                                    } else {
+                                        login_url = DEFAULT_SIGN_IN_URL.to_string();
                                     }
                                     if !needs_login {
                                         needs_login = true;
@@ -847,6 +920,34 @@ fn main() {
                                 {
                                     let _ = ytm_webview.load_url(YTM_URL);
                                 }
+                            }
+                        }
+                    }
+                }
+
+                UserEvent::CustomStyleIpc(body) => {
+                    if let Ok(msg) = serde_json::from_str::<CustomStyleMessage>(&body) {
+                        match msg {
+                            CustomStyleMessage::Update { mut style } => {
+                                style.sanitize();
+                                let size_changed = cfg.overlay_size != "custom"
+                                    || cfg.custom_style.width != style.width
+                                    || cfg.custom_style.height != style.height;
+                                cfg.custom_style = style;
+                                cfg.bg_style = "custom".to_string();
+                                cfg.overlay_size = "custom".to_string();
+                                if size_changed {
+                                    let (w, h) = cfg.overlay_dimensions();
+                                    overlay_window.set_inner_size(LogicalSize::new(w, h));
+                                }
+                                sync_style_checks(&cfg);
+                                cfg.save();
+                                needs_redraw = true;
+                            }
+                            CustomStyleMessage::Close => {
+                                custom_window.set_visible(false);
+                                let _ =
+                                    custom_webview.set_memory_usage_level(MemoryUsageLevel::Low);
                             }
                         }
                     }
@@ -890,7 +991,8 @@ fn main() {
                                     } else {
                                         OverlayPrompt::None
                                     };
-                                    let lay = overlay_d2d.layout(&cfg.overlay_size);
+                                    let lay =
+                                        overlay_d2d.layout(&cfg.overlay_size, &cfg.custom_style);
                                     let hit = lay.hit_test(x, y, prompt);
                                     let in_vol_row = prompt == OverlayPrompt::None
                                         && x >= lay.vol_row.left
@@ -1005,9 +1107,7 @@ fn main() {
                             "transparent"
                         };
                         cfg.bg_style = style.to_string();
-                        ctx_bg_transparent.set_checked(style == "transparent");
-                        ctx_bg_dark.set_checked(style == "dark");
-                        ctx_bg_light.set_checked(style == "light");
+                        sync_style_checks(&cfg);
                         cfg.save();
                         needs_redraw = true;
                     } else if id == &ids.ctx_size_compact
@@ -1024,11 +1124,32 @@ fn main() {
                         cfg.overlay_size = sz.to_string();
                         let (w, h) = cfg.overlay_dimensions();
                         overlay_window.set_inner_size(LogicalSize::new(w, h));
-                        ctx_size_compact.set_checked(sz == "compact");
-                        ctx_size_normal.set_checked(sz == "normal");
-                        ctx_size_large.set_checked(sz == "large");
+                        sync_style_checks(&cfg);
                         cfg.save();
                         needs_redraw = true;
+                    } else if id == &ids.ctx_style_custom {
+                        let size_changed = cfg.overlay_size != "custom";
+                        cfg.bg_style = "custom".to_string();
+                        cfg.overlay_size = "custom".to_string();
+                        if size_changed {
+                            let (w, h) = cfg.overlay_dimensions();
+                            overlay_window.set_inner_size(LogicalSize::new(w, h));
+                        }
+                        sync_style_checks(&cfg);
+                        cfg.save();
+                        needs_redraw = true;
+
+                        let _ = custom_webview.set_memory_usage_level(MemoryUsageLevel::Normal);
+                        if let Ok(json) = serde_json::to_string(&cfg.custom_style) {
+                            let js = format!(
+                                "window.__applyCustomStyle && window.__applyCustomStyle({});",
+                                json
+                            );
+                            let _ = custom_webview.evaluate_script(&js);
+                        }
+                        custom_window.set_visible(true);
+                        custom_window.set_minimized(false);
+                        custom_window.set_focus();
                     } else if id == &ids.ctx_reset_pos || id == &ids.tray_reset_pos {
                         let pos = default_overlay_position(&overlay_window);
                         overlay_window.set_outer_position(pos);
@@ -1080,6 +1201,7 @@ fn main() {
                 track: &track,
                 bg_style: &cfg.bg_style,
                 size_mode: &cfg.overlay_size,
+                custom_style: &cfg.custom_style,
                 hover: hover_region,
                 pointer_in_card: cursor_dip.is_some(),
                 click_through_bg: cfg.click_through_bg,

@@ -1,16 +1,20 @@
+use crate::config::CustomStyle;
 use serde::Deserialize;
 use std::ffi::c_void;
-use std::time::Instant;
+use std::mem::ManuallyDrop;
+use std::time::{Duration, Instant};
 use windows::core::{w, HSTRING};
-use windows_numerics::Vector2;
+use windows_numerics::{Matrix3x2, Vector2};
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT, SIZE};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
     D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-    D2D1_BITMAP_PROPERTIES, D2D1_ELLIPSE, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+    D2D1CreateFactory, ID2D1Bitmap, ID2D1DCRenderTarget, ID2D1Factory, ID2D1Layer,
+    ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, D2D1_BITMAP_PROPERTIES, D2D1_ELLIPSE,
+    D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1_LAYER_OPTIONS_NONE, D2D1_LAYER_PARAMETERS,
     D2D1_RENDER_TARGET_PROPERTIES, D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1_ROUNDED_RECT,
     D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE,
 };
@@ -147,9 +151,16 @@ pub struct LayoutRects {
 }
 
 impl LayoutRects {
-    pub fn compute(w: f32, h: f32, size_mode: &str) -> Self {
-        let compact = size_mode == "compact";
-        let large = size_mode == "large";
+    pub fn compute(
+        w: f32,
+        h: f32,
+        size_mode: &str,
+        custom_thumb: Option<f32>,
+        custom_ratio: (u32, u32),
+    ) -> Self {
+        let is_custom = size_mode == "custom";
+        let compact = size_mode == "compact" || (is_custom && (w < 540.0 || h < 98.0));
+        let large = size_mode == "large" || (is_custom && w >= 680.0 && h >= 116.0);
         let card = rect(6.0, 6.0, (w - 6.0).max(20.0), (h - 6.0).max(20.0));
         let pad_x = if compact { 12.0 } else { 16.0 };
         let pad_top = if compact { 8.0 } else { 10.0 };
@@ -161,23 +172,43 @@ impl LayoutRects {
             card.right - pad_x,
             card.bottom - prog_band_h - 2.0,
         );
+        let content_w = (content.right - content.left).max(20.0);
+        let content_h = (content.bottom - content.top).max(20.0);
 
-        let art_sz = if compact {
+        let base_panel_w: f32 = if compact { 184.0 } else { 206.0 };
+        let panel_w = base_panel_w.min((content_w * 0.54).max(150.0));
+
+        let raw_art_sz = if is_custom {
+            custom_thumb.unwrap_or(62.0)
+        } else if compact {
             50.0
         } else if large {
             72.0
         } else {
             62.0
         };
+        let ratio = if is_custom {
+            (custom_ratio.0.max(1) as f32) / (custom_ratio.1.max(1) as f32)
+        } else {
+            1.0
+        };
+        let max_art_h = content_h.max(24.0);
+        let max_art_w = (content_w - panel_w - 48.0).max(24.0);
+        let mut art_h = raw_art_sz.clamp(24.0, max_art_h);
+        let mut art_w = art_h * ratio;
+        if art_w > max_art_w {
+            let scale = max_art_w / art_w;
+            art_w = max_art_w;
+            art_h = (art_h * scale).max(20.0);
+        }
         let cy = (content.top + content.bottom) * 0.5;
         let art = rect(
             content.left,
-            cy - art_sz * 0.5,
-            content.left + art_sz,
-            cy + art_sz * 0.5,
+            cy - art_h * 0.5,
+            content.left + art_w,
+            cy + art_h * 0.5,
         );
 
-        let panel_w = if compact { 184.0 } else { 206.0 };
         let panel = rect(
             content.right - panel_w,
             content.top,
@@ -392,12 +423,45 @@ fn contains(r: D2D_RECT_F, x: f32, y: f32) -> bool {
     x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
 }
 
+fn cover_crop_rect(sw: f32, sh: f32, dw: f32, dh: f32) -> D2D_RECT_F {
+    let sw = sw.max(1.0);
+    let sh = sh.max(1.0);
+    let dst_aspect = (dw / dh.max(1.0)).max(0.05);
+    let src_aspect = sw / sh;
+    if src_aspect > dst_aspect {
+        let crop_w = (sh * dst_aspect).min(sw);
+        let x0 = (sw - crop_w) * 0.5;
+        rect(x0, 0.0, x0 + crop_w, sh)
+    } else {
+        let crop_h = (sw / dst_aspect).min(sh);
+        let y0 = (sh - crop_h) * 0.5;
+        rect(0.0, y0, sw, y0 + crop_h)
+    }
+}
+
 fn rgba(r: u8, g: u8, b: u8, a: f32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
         r: r as f32 / 255.0,
         g: g as f32 / 255.0,
         b: b as f32 / 255.0,
         a,
+    }
+}
+
+fn parse_hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
+    let h = hex.trim().trim_start_matches('#');
+    if h.len() == 6 {
+        let r = u8::from_str_radix(&h[0..2], 16).ok()?;
+        let g = u8::from_str_radix(&h[2..4], 16).ok()?;
+        let b = u8::from_str_radix(&h[4..6], 16).ok()?;
+        Some((r, g, b))
+    } else if h.len() == 3 {
+        let r = u8::from_str_radix(&h[0..1], 16).ok()? * 17;
+        let g = u8::from_str_radix(&h[1..2], 16).ok()? * 17;
+        let b = u8::from_str_radix(&h[2..3], 16).ok()? * 17;
+        Some((r, g, b))
+    } else {
+        None
     }
 }
 
@@ -422,8 +486,67 @@ struct Theme {
     text_shadow: bool,
 }
 
-fn theme_for(bg_style: &str) -> Theme {
+fn theme_for(bg_style: &str, custom: &CustomStyle) -> Theme {
     match bg_style {
+        "custom" => {
+            let (br, bg, bb) = parse_hex_rgb(&custom.bg_color).unwrap_or((18, 18, 22));
+            let (tr, tg, tb) = parse_hex_rgb(&custom.text_color).unwrap_or((255, 255, 255));
+            let alpha = (custom.bg_opacity as f32 / 100.0).clamp(0.0, 1.0);
+            let lum = (0.299 * tr as f32 + 0.587 * tg as f32 + 0.114 * tb as f32) / 255.0;
+            let light_text = lum > 0.55;
+            let is_transparent = alpha < 0.02;
+
+            let bg_col = rgba(br, bg, bb, alpha.max(0.005));
+            let bg_hover = if is_transparent {
+                rgba(br, bg, bb, 0.22)
+            } else {
+                rgba(br, bg, bb, (alpha + 0.12).min(1.0))
+            };
+            let border = if is_transparent {
+                rgba(0, 0, 0, 0.0)
+            } else {
+                rgba(tr, tg, tb, 0.18)
+            };
+            let border_hover = rgba(tr, tg, tb, if is_transparent { 0.20 } else { 0.32 });
+            let (btn_bg, btn_bg_hover) = if alpha < 0.25 && light_text {
+                (rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.68))
+            } else {
+                (rgba(tr, tg, tb, 0.16), rgba(tr, tg, tb, 0.30))
+            };
+
+            Theme {
+                bg: bg_col,
+                bg_hover,
+                border,
+                border_hover,
+                title: rgba(tr, tg, tb, 1.0),
+                artist: rgba(tr, tg, tb, 0.86),
+                accent: rgba(tr, tg, tb, 0.92),
+                btn_bg,
+                btn_bg_hover,
+                btn_fg: rgba(tr, tg, tb, 1.0),
+                play_bg: rgba(tr, tg, tb, 0.95),
+                play_bg_hover: rgba(tr, tg, tb, 1.0),
+                play_fg: if light_text {
+                    rgba(20, 20, 24, 1.0)
+                } else {
+                    rgba(255, 255, 255, 1.0)
+                },
+                track_bg: rgba(tr, tg, tb, 0.24),
+                track_fill: rgba(tr, tg, tb, 1.0),
+                thumb_fill: if light_text {
+                    rgba(255, 255, 255, 1.0)
+                } else {
+                    rgba(tr, tg, tb, 1.0)
+                },
+                thumb_stroke: if light_text {
+                    rgba(30, 30, 34, 0.90)
+                } else {
+                    rgba(255, 255, 255, 0.90)
+                },
+                text_shadow: alpha < 0.45,
+            }
+        }
         "dark" => Theme {
             bg: rgba(18, 18, 22, 0.66),
             bg_hover: rgba(22, 22, 28, 0.78),
@@ -492,6 +615,7 @@ pub struct OverlayRenderState<'a> {
     pub track: &'a TrackState,
     pub bg_style: &'a str,
     pub size_mode: &'a str,
+    pub custom_style: &'a CustomStyle,
     pub hover: HitRegion,
     pub pointer_in_card: bool,
     pub click_through_bg: bool,
@@ -510,6 +634,7 @@ pub struct D2DOverlay {
     dwrite_factory: IDWriteFactory,
     rt: ID2D1DCRenderTarget,
     brush: ID2D1SolidColorBrush,
+    art_layer: ID2D1Layer,
 
     mem_dc: HDC,
     dib: HBITMAP,
@@ -621,6 +746,10 @@ impl D2DOverlay {
                 .CreateSolidColorBrush(&rgba(255, 255, 255, 1.0), None)
                 .map_err(|e| format!("CreateSolidColorBrush failed: {e}"))?;
 
+            let art_layer = rt
+                .CreateLayer(None)
+                .map_err(|e| format!("CreateLayer failed: {e}"))?;
+
             let (mem_dc, dib, old_obj) = create_dib_surface(phys_w.max(1), phys_h.max(1))?;
 
             Ok(Self {
@@ -629,6 +758,7 @@ impl D2DOverlay {
                 dwrite_factory,
                 rt,
                 brush,
+                art_layer,
                 mem_dc,
                 dib,
                 old_obj,
@@ -705,15 +835,21 @@ impl D2DOverlay {
         &self.art_url_loaded
     }
 
-    pub fn layout(&self, size_mode: &str) -> LayoutRects {
+    pub fn layout(&self, size_mode: &str, custom: &CustomStyle) -> LayoutRects {
         let lw = self.phys_w as f32 / self.scale;
         let lh = self.phys_h as f32 / self.scale;
-        LayoutRects::compute(lw, lh, size_mode)
+        LayoutRects::compute(
+            lw,
+            lh,
+            size_mode,
+            Some(custom.thumb_size as f32),
+            (custom.thumb_ratio_w, custom.thumb_ratio_h),
+        )
     }
 
     pub fn render(&mut self, st: &OverlayRenderState<'_>) {
-        let lay = self.layout(st.size_mode);
-        let theme = theme_for(st.bg_style);
+        let lay = self.layout(st.size_mode, st.custom_style);
+        let theme = theme_for(st.bg_style, st.custom_style);
 
         let title_str = if st.track.has_track && !st.track.title.is_empty() {
             st.track.title.as_str()
@@ -965,27 +1101,55 @@ impl D2DOverlay {
         artist_str: &str,
     ) {
         unsafe {
-            // 2. Album Art
+            // 2. Album Art (object-fit: cover + rounded-rect clip)
+            let art_w = (lay.art.right - lay.art.left).max(1.0);
+            let art_h = (lay.art.bottom - lay.art.top).max(1.0);
+            let art_rad = (art_w.min(art_h) * 0.14).clamp(4.0, 14.0);
+            let art_rr = D2D1_ROUNDED_RECT {
+                rect: lay.art,
+                radiusX: art_rad,
+                radiusY: art_rad,
+            };
             if let Some(ref bmp) = self.art_bitmap {
-                self.rt.DrawBitmap(
-                    bmp,
-                    Some(&lay.art),
-                    1.0,
-                    D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-                    None,
-                );
+                let bmp_sz = bmp.GetSize();
+                let src_rect = cover_crop_rect(bmp_sz.width, bmp_sz.height, art_w, art_h);
+                if let Ok(geo) = self.d2d_factory.CreateRoundedRectangleGeometry(&art_rr) {
+                    let mut params = D2D1_LAYER_PARAMETERS {
+                        contentBounds: lay.art,
+                        geometricMask: ManuallyDrop::new(Some(geo.into())),
+                        maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+                        maskTransform: Matrix3x2::identity(),
+                        opacity: 1.0,
+                        opacityBrush: ManuallyDrop::new(None),
+                        layerOptions: D2D1_LAYER_OPTIONS_NONE,
+                    };
+                    self.rt.PushLayer(&params, &self.art_layer);
+                    self.rt.DrawBitmap(
+                        bmp,
+                        Some(&lay.art),
+                        1.0,
+                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        Some(&src_rect),
+                    );
+                    self.rt.PopLayer();
+                    ManuallyDrop::drop(&mut params.geometricMask);
+                    ManuallyDrop::drop(&mut params.opacityBrush);
+                } else {
+                    self.rt.DrawBitmap(
+                        bmp,
+                        Some(&lay.art),
+                        1.0,
+                        D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+                        Some(&src_rect),
+                    );
+                }
             } else {
-                let art_rr = D2D1_ROUNDED_RECT {
-                    rect: lay.art,
-                    radiusX: 10.0,
-                    radiusY: 10.0,
-                };
                 self.brush.SetColor(&rgba(24, 24, 28, 0.72));
                 self.rt.FillRoundedRectangle(&art_rr, &self.brush);
 
                 let cx = (lay.art.left + lay.art.right) * 0.5;
                 let cy = (lay.art.top + lay.art.bottom) * 0.5;
-                let r = (lay.art.right - lay.art.left) * 0.28;
+                let r = art_w.min(art_h) * 0.28;
                 self.brush.SetColor(&rgba(242, 18, 46, 1.0));
                 self.rt.FillEllipse(
                     &D2D1_ELLIPSE {
@@ -1004,13 +1168,15 @@ impl D2DOverlay {
             }
 
             // 3. Title (with seamless marquee scrolling if wider than box)
-            let title_size = if lay.compact {
+            let base_title_size: f32 = if lay.compact {
                 20.0
             } else if lay.large {
                 26.0
             } else {
                 23.5
             };
+            let title_box_h = (lay.title_box.bottom - lay.title_box.top).max(14.0);
+            let title_size = base_title_size.min(title_box_h * 0.78).max(12.0);
             if let Ok(fmt) = self.make_text_format(
                 title_size,
                 DWRITE_FONT_WEIGHT_EXTRA_BOLD,
@@ -1075,7 +1241,9 @@ impl D2DOverlay {
             }
 
             // 4. Artist
-            let artist_size = if lay.compact { 13.0 } else { 14.5 };
+            let base_artist_size: f32 = if lay.compact { 13.0 } else { 14.5 };
+            let artist_box_h = (lay.artist_box.bottom - lay.artist_box.top).max(12.0);
+            let artist_size = base_artist_size.min(artist_box_h * 0.72).max(10.0);
             if let Ok(fmt) = self.make_text_format(
                 artist_size,
                 DWRITE_FONT_WEIGHT_SEMI_BOLD,
@@ -1356,16 +1524,16 @@ impl D2DOverlay {
 
     unsafe fn fill_triangle(&self, p1: Vector2, p2: Vector2, p3: Vector2, color: D2D1_COLOR_F) {
         unsafe {
-            if let Ok(geo) = self.d2d_factory.CreatePathGeometry() {
-                if let Ok(sink) = geo.Open() {
-                    sink.BeginFigure(p1, D2D1_FIGURE_BEGIN_FILLED);
-                    sink.AddLine(p2);
-                    sink.AddLine(p3);
-                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-                    if sink.Close().is_ok() {
-                        self.brush.SetColor(&color);
-                        self.rt.FillGeometry(&geo, &self.brush, None);
-                    }
+            if let Ok(geo) = self.d2d_factory.CreatePathGeometry()
+                && let Ok(sink) = geo.Open()
+            {
+                sink.BeginFigure(p1, D2D1_FIGURE_BEGIN_FILLED);
+                sink.AddLine(p2);
+                sink.AddLine(p3);
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                if sink.Close().is_ok() {
+                    self.brush.SetColor(&color);
+                    self.rt.FillGeometry(&geo, &self.brush, None);
                 }
             }
         }
@@ -1549,55 +1717,92 @@ unsafe fn create_dib_surface(w: i32, h: i32) -> Result<(HDC, HBITMAP, HGDIOBJ), 
     }
 }
 
-/// Download thumbnail image and convert to premultiplied BGRA8 with rounded corners for Direct2D.
+const MAX_ARTWORK_BYTES: u64 = 8 * 1024 * 1024;
+const MAX_ARTWORK_DIM: u32 = 4096;
+
+pub fn is_trusted_artwork_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    if rest.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host = match authority.split_once(':') {
+        Some((h, "443")) => h,
+        Some(_) => return false,
+        None => authority,
+    };
+    let host = host.to_ascii_lowercase();
+    const ALLOWED_SUFFIXES: [&str; 3] = ["googleusercontent.com", "ggpht.com", "ytimg.com"];
+    ALLOWED_SUFFIXES
+        .iter()
+        .any(|d| host == *d || host.ends_with(&format!(".{d}")))
+}
+
+/// Download thumbnail image and convert to premultiplied BGRA8 for Direct2D
+/// (rounded-corner clipping and aspect-ratio cover crop are applied at render time).
 pub fn fetch_rounded_bgra_art(url: &str) -> Option<(Vec<u8>, u32, u32)> {
-    let mut resp = ureq::get(url)
+    if !is_trusted_artwork_url(url) {
+        return None;
+    }
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .max_redirects(3)
+        .build()
+        .into();
+    let mut resp = agent
+        .get(url)
         .header("User-Agent", "Mozilla/5.0")
         .call()
         .ok()?;
-    let bytes = resp.body_mut().read_to_vec().ok()?;
+    let bytes = resp
+        .body_mut()
+        .with_config()
+        .limit(MAX_ARTWORK_BYTES)
+        .read_to_vec()
+        .ok()?;
     let img = image::load_from_memory(&bytes).ok()?;
     let rgba = img.to_rgba8();
     let (w, h) = rgba.dimensions();
+    if w == 0 || h == 0 || w > MAX_ARTWORK_DIM || h > MAX_ARTWORK_DIM {
+        return None;
+    }
     let raw = rgba.into_raw();
 
-    let radius = (w.min(h) as f32) * 0.14;
-    let wf = w as f32;
-    let hf = h as f32;
     let mut bgra = vec![0u8; raw.len()];
-
-    for y in 0..h {
-        for x in 0..w {
-            let fx = x as f32 + 0.5;
-            let fy = y as f32 + 0.5;
-            let dx = if fx < radius {
-                radius - fx
-            } else if fx > wf - radius {
-                fx - (wf - radius)
-            } else {
-                0.0
-            };
-            let dy = if fy < radius {
-                radius - fy
-            } else if fy > hf - radius {
-                fy - (hf - radius)
-            } else {
-                0.0
-            };
-            let cov = if dx > 0.0 && dy > 0.0 {
-                (radius + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
-
-            let idx = ((y * w + x) * 4) as usize;
-            let a = (raw[idx + 3] as f32 / 255.0) * cov;
-            bgra[idx] = (raw[idx + 2] as f32 * a).round() as u8; // B
-            bgra[idx + 1] = (raw[idx + 1] as f32 * a).round() as u8; // G
-            bgra[idx + 2] = (raw[idx] as f32 * a).round() as u8; // R
-            bgra[idx + 3] = (a * 255.0).round() as u8; // A
-        }
+    for px in (0..raw.len()).step_by(4) {
+        let a = raw[px + 3] as f32 / 255.0;
+        bgra[px] = (raw[px + 2] as f32 * a).round() as u8; // B
+        bgra[px + 1] = (raw[px + 1] as f32 * a).round() as u8; // G
+        bgra[px + 2] = (raw[px] as f32 * a).round() as u8; // R
+        bgra[px + 3] = raw[px + 3]; // A
     }
 
     Some((bgra, w, h))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_trusted_artwork_url;
+
+    #[test]
+    fn validates_artwork_hosts() {
+        assert!(is_trusted_artwork_url(
+            "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj"
+        ));
+        assert!(is_trusted_artwork_url(
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+        ));
+        assert!(is_trusted_artwork_url(
+            "https://yt3.ggpht.com/test/photo.jpg"
+        ));
+        assert!(!is_trusted_artwork_url("http://lh3.googleusercontent.com/abc"));
+        assert!(!is_trusted_artwork_url("https://127.0.0.1/secret"));
+        assert!(!is_trusted_artwork_url("https://i.ytimg.com@evil.com/a.jpg"));
+        assert!(!is_trusted_artwork_url("https://evil-ytimg.com/a.jpg"));
+    }
 }

@@ -7,8 +7,11 @@ use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const GITHUB_RELEASES_API: &str =
     "https://api.github.com/repos/musicmark/yt-music-overlay/releases/latest";
+const ALLOWED_RELEASE_URL_PREFIX: &str =
+    "https://github.com/musicmark/yt-music-overlay/releases/";
 const DEFAULT_RELEASES_URL: &str =
     "https://github.com/musicmark/yt-music-overlay/releases/latest";
+const MAX_RELEASE_BODY_BYTES: u64 = 256 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct UpdateInfo {
@@ -40,7 +43,12 @@ pub fn check_latest_release() -> Option<UpdateInfo> {
         .call()
         .ok()?;
 
-    let body = resp.body_mut().read_to_string().ok()?;
+    let body = resp
+        .body_mut()
+        .with_config()
+        .limit(MAX_RELEASE_BODY_BYTES)
+        .read_to_string()
+        .ok()?;
     let release: GitHubRelease = serde_json::from_str(&body).ok()?;
     if release.draft || release.prerelease {
         return None;
@@ -51,7 +59,7 @@ pub fn check_latest_release() -> Option<UpdateInfo> {
         return None;
     }
 
-    let release_url = if release.html_url.starts_with("https://github.com/") {
+    let release_url = if is_safe_release_url(&release.html_url) {
         release.html_url
     } else {
         DEFAULT_RELEASES_URL.to_string()
@@ -63,8 +71,15 @@ pub fn check_latest_release() -> Option<UpdateInfo> {
     })
 }
 
+fn is_safe_release_url(url: &str) -> bool {
+    url.starts_with(ALLOWED_RELEASE_URL_PREFIX)
+        && !url.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
 pub fn open_url_in_browser(url: &str) {
-    if !url.starts_with("https://") && !url.starts_with("http://") {
+    if !url.starts_with("https://")
+        || url.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
         return;
     }
     let h_url = HSTRING::from(url);
@@ -108,7 +123,7 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_newer_version;
+    use super::{is_newer_version, is_safe_release_url};
 
     #[test]
     fn compares_semver_versions() {
@@ -119,5 +134,15 @@ mod tests {
         assert!(!is_newer_version("0.1.0", "v0.1.0"));
         assert!(!is_newer_version("0.2.0", "0.1.9"));
         assert!(!is_newer_version("0.1.0", "invalid"));
+    }
+
+    #[test]
+    fn validates_release_urls() {
+        assert!(is_safe_release_url(
+            "https://github.com/musicmark/yt-music-overlay/releases/tag/v0.2.0"
+        ));
+        assert!(!is_safe_release_url("https://github.com/other/repo/releases/tag/v1.0.0"));
+        assert!(!is_safe_release_url("http://github.com/musicmark/yt-music-overlay/releases/tag/v0.2.0"));
+        assert!(!is_safe_release_url("https://github.com/musicmark/yt-music-overlay/releases/tag/v0.2.0\nfoo"));
     }
 }
