@@ -6,13 +6,23 @@
 <style>
   :root {
     color-scheme: dark;
-    --bg: #141418;
-    --panel: #1e1e24;
-    --border: rgba(255, 255, 255, 0.10);
-    --text: #f3f4f6;
-    --muted: #a1a1aa;
-    --accent: #ff2e55;
-    --accent-hover: #ff476a;
+    --bg: #0d0d11;
+    --card: rgba(24, 24, 30, 0.94);
+    --card-border: rgba(255, 255, 255, 0.13);
+    --field-bg: rgba(12, 12, 16, 0.90);
+    --field-border: rgba(255, 255, 255, 0.14);
+    --field-focus: rgba(255, 255, 255, 0.45);
+    --text: #ffffff;
+    --text-sub: rgba(235, 235, 240, 0.88);
+    --muted: rgba(235, 235, 240, 0.56);
+    --btn-bg: rgba(255, 255, 255, 0.11);
+    --btn-hover: rgba(255, 255, 255, 0.22);
+    --primary-bg: #ffffff;
+    --primary-hover: #e6e6ea;
+    --primary-fg: #141418;
+    --track-bg: rgba(255, 255, 255, 0.20);
+    --track-fill: #ffffff;
+    --ytm-red: #f2122e;
   }
 
   * {
@@ -25,7 +35,10 @@
     padding: 0;
     width: 100%;
     height: 100%;
-    background: var(--bg);
+    background:
+      radial-gradient(circle at 12% 0%, rgba(242, 18, 46, 0.12), transparent 44%),
+      radial-gradient(circle at 92% 100%, rgba(255, 255, 255, 0.05), transparent 45%),
+      var(--bg);
     color: var(--text);
     font-family: "Segoe UI", "Malgun Gothic", sans-serif;
     overflow: hidden;
@@ -35,44 +48,77 @@
     display: flex;
     flex-direction: column;
     height: 100%;
-    padding: 18px 20px 16px;
-    gap: 12px;
+    padding: 18px 20px 18px;
+    gap: 13px;
   }
 
   .header {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     justify-content: space-between;
+    gap: 10px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .brand-icon {
+    width: 26px;
+    height: 26px;
+    flex-shrink: 0;
+    filter: drop-shadow(0 2px 6px rgba(242, 18, 46, 0.35));
   }
 
   .header h1 {
     margin: 0;
-    font-size: 16px;
-    font-weight: 700;
-    letter-spacing: -0.01em;
+    font-size: 15.5px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: var(--text);
   }
 
-  .header .hint {
-    font-size: 11.5px;
-    color: var(--muted);
+  .live-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-sub);
+  }
+
+  .live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ytm-red);
+    box-shadow: 0 0 6px rgba(242, 18, 46, 0.85);
   }
 
   .card {
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 13px 15px;
+    background: var(--card);
+    border: 1px solid var(--card-border);
+    border-radius: 16px;
+    padding: 14px 16px;
     display: flex;
     flex-direction: column;
     gap: 12px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
   }
 
   .section-title {
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 700;
     color: var(--muted);
-    letter-spacing: 0.02em;
-    margin-bottom: -2px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    margin-bottom: -1px;
   }
 
   .row {
@@ -80,31 +126,39 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
+    min-height: 30px;
   }
 
   .row label {
     font-size: 13px;
     font-weight: 600;
-    min-width: 96px;
-    color: #e4e4e7;
+    min-width: 92px;
+    color: var(--text-sub);
   }
 
-  .color-group {
-    display: flex;
+  .color-chip {
+    display: inline-flex;
     align-items: center;
     gap: 8px;
-    flex: 1;
-    justify-content: flex-end;
+    padding: 3px 10px 3px 4px;
+    border-radius: 9999px;
+    background: var(--field-bg);
+    border: 1px solid var(--field-border);
+    transition: border-color 0.15s;
+  }
+
+  .color-chip:focus-within {
+    border-color: var(--field-focus);
   }
 
   input[type="color"] {
     -webkit-appearance: none;
     appearance: none;
-    width: 34px;
-    height: 28px;
+    width: 24px;
+    height: 24px;
     padding: 0;
-    border: 1px solid rgba(255, 255, 255, 0.22);
-    border-radius: 7px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    border-radius: 50%;
     background: transparent;
     cursor: pointer;
     overflow: hidden;
@@ -116,26 +170,22 @@
 
   input[type="color"]::-webkit-color-swatch {
     border: none;
-    border-radius: 6px;
+    border-radius: 50%;
   }
 
   .hex-input {
-    width: 88px;
-    height: 28px;
-    padding: 0 8px;
-    border-radius: 7px;
-    border: 1px solid var(--border);
-    background: #121216;
+    width: 66px;
+    height: 22px;
+    padding: 0;
+    border: none;
+    background: transparent;
     color: var(--text);
     font-family: Consolas, monospace;
     font-size: 12.5px;
+    font-weight: 600;
     text-transform: uppercase;
     user-select: text;
     outline: none;
-  }
-
-  .hex-input:focus {
-    border-color: var(--accent);
   }
 
   .slider-group {
@@ -146,35 +196,83 @@
   }
 
   input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
     flex: 1;
-    accent-color: var(--accent);
-    cursor: pointer;
     height: 5px;
+    border-radius: 9999px;
+    background: linear-gradient(
+      to right,
+      var(--track-fill) 0%,
+      var(--track-fill) var(--fill, 50%),
+      var(--track-bg) var(--fill, 50%),
+      var(--track-bg) 100%
+    );
+    cursor: pointer;
+    outline: none;
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: 2px solid #1e1e22;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+    transition: transform 0.12s ease;
+  }
+
+  input[type="range"]:hover::-webkit-slider-thumb,
+  input[type="range"]:active::-webkit-slider-thumb {
+    transform: scale(1.15);
+  }
+
+  .num-wrap {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 3px;
+    min-width: 68px;
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 9999px;
+    border: 1px solid var(--field-border);
+    background: var(--field-bg);
+    transition: border-color 0.15s;
+  }
+
+  .num-wrap:focus-within {
+    border-color: var(--field-focus);
   }
 
   .num-input {
-    width: 64px;
-    height: 28px;
-    padding: 0 6px;
-    border-radius: 7px;
-    border: 1px solid var(--border);
-    background: #121216;
+    width: 38px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    background: transparent;
     color: var(--text);
     font-size: 12.5px;
-    font-weight: 600;
+    font-weight: 700;
     text-align: right;
     user-select: text;
     outline: none;
   }
 
-  .num-input:focus {
-    border-color: var(--accent);
+  .num-input::-webkit-inner-spin-button,
+  .num-input::-webkit-outer-spin-button,
+  .ratio-input::-webkit-inner-spin-button,
+  .ratio-input::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
   }
 
   .unit {
-    font-size: 12px;
+    font-size: 11px;
+    font-weight: 600;
     color: var(--muted);
-    min-width: 18px;
   }
 
   .ratio-group {
@@ -187,47 +285,61 @@
 
   .ratio-preset {
     height: 28px;
-    padding: 0 9px;
-    border-radius: 7px;
-    border: 1px solid var(--border);
-    background: #121216;
-    color: #d4d4d8;
-    font-size: 12px;
-    font-weight: 600;
+    padding: 0 10px;
+    border-radius: 9999px;
+    border: 1px solid var(--field-border);
+    background: var(--btn-bg);
+    color: var(--text-sub);
+    font-family: inherit;
+    font-size: 11.5px;
+    font-weight: 700;
     cursor: pointer;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
   }
 
   .ratio-preset:hover {
-    background: #27272e;
-  }
-
-  .ratio-preset.active {
-    background: var(--accent);
-    border-color: transparent;
+    background: var(--btn-hover);
     color: #ffffff;
   }
 
-  .ratio-input {
-    width: 44px;
+  .ratio-preset.active {
+    background: var(--primary-bg);
+    border-color: transparent;
+    color: var(--primary-fg);
+  }
+
+  .ratio-pair {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
     height: 28px;
-    padding: 0 5px;
-    border-radius: 7px;
-    border: 1px solid var(--border);
-    background: #121216;
+    padding: 0 8px;
+    border-radius: 9999px;
+    border: 1px solid var(--field-border);
+    background: var(--field-bg);
+    transition: border-color 0.15s;
+  }
+
+  .ratio-pair:focus-within {
+    border-color: var(--field-focus);
+  }
+
+  .ratio-input {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    background: transparent;
     color: var(--text);
     font-size: 12.5px;
-    font-weight: 600;
+    font-weight: 700;
     text-align: center;
     user-select: text;
     outline: none;
   }
 
-  .ratio-input:focus {
-    border-color: var(--accent);
-  }
-
   .ratio-sep {
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 700;
     color: var(--muted);
   }
@@ -241,44 +353,55 @@
     padding-top: 2px;
   }
 
-  button {
-    height: 34px;
-    padding: 0 16px;
-    border-radius: 8px;
+  .btn-action {
+    height: 36px;
+    padding: 0 20px;
+    border-radius: 9999px;
     font-family: inherit;
     font-size: 13px;
-    font-weight: 600;
+    font-weight: 700;
     cursor: pointer;
-    border: 1px solid var(--border);
-    transition: background 0.15s, border-color 0.15s;
+    transition: background 0.15s, transform 0.08s;
+  }
+
+  .btn-action:active {
+    transform: scale(0.97);
   }
 
   .btn-secondary {
-    background: #27272e;
-    color: #e4e4e7;
+    background: var(--btn-bg);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    color: var(--text);
   }
 
   .btn-secondary:hover {
-    background: #32323c;
+    background: var(--btn-hover);
   }
 
   .btn-primary {
-    background: var(--accent);
-    border-color: transparent;
-    color: #ffffff;
-    min-width: 88px;
+    background: var(--primary-bg);
+    border: 1px solid transparent;
+    color: var(--primary-fg);
+    min-width: 96px;
   }
 
   .btn-primary:hover {
-    background: var(--accent-hover);
+    background: var(--primary-hover);
   }
 </style>
 </head>
 <body>
   <div class="wrap">
     <div class="header">
-      <h1>오버레이 커스텀 스타일</h1>
-      <span class="hint">변경 사항이 즉시 반영됩니다</span>
+      <div class="brand">
+        <svg class="brand-icon" viewBox="0 0 32 32" aria-hidden="true">
+          <circle cx="16" cy="16" r="15" fill="#F2122E"/>
+          <circle cx="16" cy="16" r="9.8" fill="none" stroke="#FFFFFF" stroke-width="1.6"/>
+          <polygon points="12.8,11.2 21.2,16 12.8,20.8" fill="#FFFFFF"/>
+        </svg>
+        <h1>오버레이 커스텀 스타일</h1>
+      </div>
+      <span class="live-badge"><span class="live-dot"></span>실시간 반영</span>
     </div>
 
     <div class="card">
@@ -286,7 +409,7 @@
 
       <div class="row">
         <label for="bgColor">배경 색상</label>
-        <div class="color-group">
+        <div class="color-chip">
           <input id="bgColor" type="color" value="#121216">
           <input id="bgColorHex" class="hex-input" type="text" maxlength="7" value="#121216">
         </div>
@@ -296,14 +419,16 @@
         <label for="bgOpacity">배경 투명도</label>
         <div class="slider-group">
           <input id="bgOpacity" type="range" min="0" max="100" step="1" value="72">
-          <input id="bgOpacityNum" class="num-input" type="number" min="0" max="100" value="72">
-          <span class="unit">%</span>
+          <div class="num-wrap">
+            <input id="bgOpacityNum" class="num-input" type="number" min="0" max="100" value="72">
+            <span class="unit">%</span>
+          </div>
         </div>
       </div>
 
       <div class="row">
         <label for="textColor">텍스트 색상</label>
-        <div class="color-group">
+        <div class="color-chip">
           <input id="textColor" type="color" value="#FFFFFF">
           <input id="textColorHex" class="hex-input" type="text" maxlength="7" value="#FFFFFF">
         </div>
@@ -311,14 +436,16 @@
     </div>
 
     <div class="card">
-      <div class="section-title">크기 설정</div>
+      <div class="section-title">크기 및 비율</div>
 
       <div class="row">
         <label for="thumbSize">썸네일 크기</label>
         <div class="slider-group">
           <input id="thumbSize" type="range" min="32" max="120" step="1" value="62">
-          <input id="thumbSizeNum" class="num-input" type="number" min="32" max="120" value="62">
-          <span class="unit">px</span>
+          <div class="num-wrap">
+            <input id="thumbSizeNum" class="num-input" type="number" min="32" max="120" value="62">
+            <span class="unit">px</span>
+          </div>
         </div>
       </div>
 
@@ -328,9 +455,11 @@
           <button class="ratio-preset" type="button" data-rw="1" data-rh="1">1:1</button>
           <button class="ratio-preset" type="button" data-rw="4" data-rh="3">4:3</button>
           <button class="ratio-preset" type="button" data-rw="16" data-rh="9">16:9</button>
-          <input id="thumbRatioW" class="ratio-input" type="number" min="1" max="32" value="1" title="가로 비율">
-          <span class="ratio-sep">:</span>
-          <input id="thumbRatioH" class="ratio-input" type="number" min="1" max="32" value="1" title="세로 비율">
+          <div class="ratio-pair">
+            <input id="thumbRatioW" class="ratio-input" type="number" min="1" max="32" value="1" title="가로 비율">
+            <span class="ratio-sep">:</span>
+            <input id="thumbRatioH" class="ratio-input" type="number" min="1" max="32" value="1" title="세로 비율">
+          </div>
         </div>
       </div>
 
@@ -338,8 +467,10 @@
         <label for="overlayWidth">오버레이 너비</label>
         <div class="slider-group">
           <input id="overlayWidth" type="range" min="380" max="1000" step="2" value="600">
-          <input id="overlayWidthNum" class="num-input" type="number" min="380" max="1000" value="600">
-          <span class="unit">px</span>
+          <div class="num-wrap">
+            <input id="overlayWidthNum" class="num-input" type="number" min="380" max="1000" value="600">
+            <span class="unit">px</span>
+          </div>
         </div>
       </div>
 
@@ -347,15 +478,17 @@
         <label for="overlayHeight">오버레이 높이</label>
         <div class="slider-group">
           <input id="overlayHeight" type="range" min="76" max="180" step="2" value="108">
-          <input id="overlayHeightNum" class="num-input" type="number" min="76" max="180" value="108">
-          <span class="unit">px</span>
+          <div class="num-wrap">
+            <input id="overlayHeightNum" class="num-input" type="number" min="76" max="180" value="108">
+            <span class="unit">px</span>
+          </div>
         </div>
       </div>
     </div>
 
     <div class="footer">
-      <button id="resetBtn" class="btn-secondary" type="button">기본값 초기화</button>
-      <button id="closeBtn" class="btn-primary" type="button">닫기</button>
+      <button id="resetBtn" class="btn-action btn-secondary" type="button">기본값 초기화</button>
+      <button id="closeBtn" class="btn-action btn-primary" type="button">완료</button>
     </div>
   </div>
 
@@ -410,6 +543,14 @@
     return Math.min(max, Math.max(min, n));
   }
 
+  function syncRangeFill(rangeEl) {
+    const min = Number(rangeEl.min) || 0;
+    const max = Number(rangeEl.max) || 100;
+    const val = Number(rangeEl.value);
+    const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
+    rangeEl.style.setProperty("--fill", `${Math.min(100, Math.max(0, pct))}%`);
+  }
+
   function updateRatioPresetButtons() {
     const rw = clampInt(els.thumbRatioW.value, 1, 32, DEFAULTS.thumbRatioW);
     const rh = clampInt(els.thumbRatioH.value, 1, 32, DEFAULTS.thumbRatioH);
@@ -445,6 +586,11 @@
     els.overlayWidthNum.value = w;
     els.overlayHeight.value = h;
     els.overlayHeightNum.value = h;
+
+    syncRangeFill(els.bgOpacity);
+    syncRangeFill(els.thumbSize);
+    syncRangeFill(els.overlayWidth);
+    syncRangeFill(els.overlayHeight);
   }
 
   function collectStyle() {
@@ -508,16 +654,19 @@
   function bindRange(rangeEl, numEl, min, max, fallback) {
     rangeEl.addEventListener("input", () => {
       numEl.value = rangeEl.value;
+      syncRangeFill(rangeEl);
       emitUpdate(false);
     });
     rangeEl.addEventListener("change", () => {
       numEl.value = rangeEl.value;
+      syncRangeFill(rangeEl);
       emitUpdate(true);
     });
     numEl.addEventListener("input", () => {
       const v = clampInt(numEl.value, min, max, null);
       if (v !== null) {
         rangeEl.value = v;
+        syncRangeFill(rangeEl);
         emitUpdate(true);
       }
     });
@@ -525,6 +674,7 @@
       const v = clampInt(numEl.value, min, max, fallback);
       rangeEl.value = v;
       numEl.value = v;
+      syncRangeFill(rangeEl);
       emitUpdate(true);
     });
   }

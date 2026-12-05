@@ -1,6 +1,6 @@
 [package]
 name = "yt-music-overlay"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 description = "Ultra-lightweight YouTube Music desktop player: Pure Win32 Direct2D transparent overlay + single diet WebView2"
 

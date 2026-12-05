@@ -24,7 +24,7 @@ use tao::dpi::{LogicalSize, PhysicalPosition};
 use tao::event::{ElementState, Event, MouseButton as TaoMouseButton, MouseScrollDelta, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
 use tao::platform::windows::WindowBuilderExtWindows;
-use tao::window::{Icon as WindowIcon, Window, WindowBuilder};
+use tao::window::{Icon as WindowIcon, Theme as WindowTheme, Window, WindowBuilder};
 use tray_icon::menu::{
     CheckMenuItem, ContextMenu, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem, Submenu,
 };
@@ -268,6 +268,7 @@ fn main() {
         .with_title("YouTube Music")
         .with_inner_size(LogicalSize::new(cfg.ytm_width as f64, cfg.ytm_height as f64))
         .with_visible(false)
+        .with_theme(Some(WindowTheme::Dark))
         .with_window_icon(win_icon.clone())
         .build(&event_loop)
         .expect("Failed to create YouTube Music window");
@@ -292,9 +293,10 @@ fn main() {
     //     (must be created before event_loop.run to avoid re-entrant message pump panic in tao)
     let custom_window = WindowBuilder::new()
         .with_title("오버레이 커스텀 스타일")
-        .with_inner_size(LogicalSize::new(430.0, 524.0))
+        .with_inner_size(LogicalSize::new(444.0, 540.0))
         .with_visible(false)
         .with_resizable(false)
+        .with_theme(Some(WindowTheme::Dark))
         .with_window_icon(win_icon)
         .build(&event_loop)
         .expect("Failed to create custom style window");
@@ -305,6 +307,7 @@ fn main() {
     let custom_proxy = proxy.clone();
     let custom_webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_environment(ytm_webview.environment())
+        .with_background_color((13, 13, 17, 255))
         .with_html(&custom_html)
         .with_ipc_handler(move |req| {
             let _ = custom_proxy.send_event(UserEvent::CustomStyleIpc(req.into_body()));
