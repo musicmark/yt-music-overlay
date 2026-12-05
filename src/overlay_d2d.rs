@@ -18,7 +18,7 @@ use windows::Win32::Graphics::DirectWrite::{
     DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
     DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
     DWRITE_FONT_WEIGHT_BOLD, DWRITE_FONT_WEIGHT_EXTRA_BOLD, DWRITE_FONT_WEIGHT_SEMI_BOLD,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING,
     DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS, DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -93,6 +93,16 @@ pub enum HitRegion {
     BtnMute,
     VolumeSlider,
     ProgressBar,
+    BtnLogin,
+    BtnUpdate,
+    BtnSkipUpdate,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayPrompt {
+    None,
+    Login,
+    Update,
 }
 
 impl HitRegion {
@@ -106,6 +116,9 @@ impl HitRegion {
                 | HitRegion::BtnMute
                 | HitRegion::VolumeSlider
                 | HitRegion::ProgressBar
+                | HitRegion::BtnLogin
+                | HitRegion::BtnUpdate
+                | HitRegion::BtnSkipUpdate
         )
     }
 }
@@ -125,6 +138,10 @@ pub struct LayoutRects {
     pub vol_row: D2D_RECT_F,
     pub vol_label: D2D_RECT_F,
     pub prog_hit: D2D_RECT_F,
+    pub login_text_box: D2D_RECT_F,
+    pub login_btn: D2D_RECT_F,
+    pub update_btn: D2D_RECT_F,
+    pub skip_update_btn: D2D_RECT_F,
     pub compact: bool,
     pub large: bool,
 }
@@ -202,6 +219,72 @@ impl LayoutRects {
             card.bottom - 2.0,
         );
 
+        let card_cx = (card.left + card.right) * 0.5;
+        let card_cy = (card.top + card.bottom) * 0.5;
+        let login_text_h = if compact {
+            22.0
+        } else if large {
+            28.0
+        } else {
+            25.0
+        };
+        let login_gap = if compact {
+            6.0
+        } else if large {
+            10.0
+        } else {
+            8.0
+        };
+        let login_btn_w = if compact {
+            104.0
+        } else if large {
+            132.0
+        } else {
+            118.0
+        };
+        let login_btn_h = if compact {
+            28.0
+        } else if large {
+            34.0
+        } else {
+            31.0
+        };
+        let login_total_h = login_text_h + login_gap + login_btn_h;
+        let login_top = card_cy - login_total_h * 0.5;
+        let login_text_box = rect(
+            card.left + pad_x,
+            login_top,
+            card.right - pad_x,
+            login_top + login_text_h,
+        );
+        let login_btn = rect(
+            card_cx - login_btn_w * 0.5,
+            login_text_box.bottom + login_gap,
+            card_cx + login_btn_w * 0.5,
+            login_text_box.bottom + login_gap + login_btn_h,
+        );
+        let update_btn_gap = if compact {
+            12.0
+        } else if large {
+            16.0
+        } else {
+            14.0
+        };
+        let update_btn_top = login_text_box.bottom + login_gap;
+        let update_btn_bottom = update_btn_top + login_btn_h;
+        let update_btn = rect(
+            card_cx - update_btn_gap * 0.5 - login_btn_w,
+            update_btn_top,
+            card_cx - update_btn_gap * 0.5,
+            update_btn_bottom,
+        );
+        let skip_update_btn = rect(
+            card_cx + update_btn_gap * 0.5,
+            update_btn_top,
+            card_cx + update_btn_gap * 0.5 + login_btn_w,
+            update_btn_bottom,
+        );
+
         Self {
             card,
             art,
@@ -216,12 +299,40 @@ impl LayoutRects {
             vol_row,
             vol_label,
             prog_hit,
+            login_text_box,
+            login_btn,
+            update_btn,
+            skip_update_btn,
             compact,
             large,
         }
     }
 
-    pub fn hit_test(&self, x: f32, y: f32) -> HitRegion {
+    pub fn hit_test(&self, x: f32, y: f32, prompt: OverlayPrompt) -> HitRegion {
+        match prompt {
+            OverlayPrompt::Login => {
+                if contains(self.login_btn, x, y) {
+                    return HitRegion::BtnLogin;
+                }
+                if contains(self.card, x, y) {
+                    return HitRegion::CardBackground;
+                }
+                return HitRegion::None;
+            }
+            OverlayPrompt::Update => {
+                if contains(self.update_btn, x, y) {
+                    return HitRegion::BtnUpdate;
+                }
+                if contains(self.skip_update_btn, x, y) {
+                    return HitRegion::BtnSkipUpdate;
+                }
+                if contains(self.card, x, y) {
+                    return HitRegion::CardBackground;
+                }
+                return HitRegion::None;
+            }
+            OverlayPrompt::None => {}
+        }
         if contains(self.prev_btn, x, y) {
             return HitRegion::BtnPrev;
         }
@@ -353,26 +464,6 @@ fn theme_for(bg_style: &str) -> Theme {
             thumb_stroke: rgba(51, 51, 51, 1.0),
             text_shadow: true,
         },
-        "classic" => Theme {
-            bg: rgba(153, 153, 153, 0.80),
-            bg_hover: rgba(153, 153, 153, 0.88),
-            border: rgba(102, 102, 102, 1.0),
-            border_hover: rgba(90, 90, 90, 1.0),
-            title: rgba(255, 255, 255, 1.0),
-            artist: rgba(255, 255, 255, 0.90),
-            accent: rgba(51, 51, 51, 1.0),
-            btn_bg: rgba(51, 51, 51, 0.26),
-            btn_bg_hover: rgba(51, 51, 51, 0.55),
-            btn_fg: rgba(255, 255, 255, 1.0),
-            play_bg: rgba(51, 51, 51, 1.0),
-            play_bg_hover: rgba(28, 28, 28, 1.0),
-            play_fg: rgba(255, 255, 255, 1.0),
-            track_bg: rgba(0, 0, 0, 0.20),
-            track_fill: rgba(51, 51, 51, 1.0),
-            thumb_fill: rgba(255, 255, 255, 1.0),
-            thumb_stroke: rgba(51, 51, 51, 1.0),
-            text_shadow: false,
-        },
         // "transparent" default — alpha 0.005 inside card keeps mouse hit-testing alive while visually 100% transparent!
         _ => Theme {
             bg: rgba(0, 0, 0, 0.005),
@@ -405,6 +496,7 @@ pub struct OverlayRenderState<'a> {
     pub pointer_in_card: bool,
     pub click_through_bg: bool,
     pub needs_login: bool,
+    pub update_version: Option<&'a str>,
     pub display_volume: f32,
     pub display_muted: bool,
     pub display_progress: f32, // 0..100
@@ -630,13 +722,11 @@ impl D2DOverlay {
         };
         let artist_str = if st.track.has_track {
             st.track.artist.as_str()
-        } else if st.needs_login {
-            "로그인이 필요합니다 — 창에서 로그인해 주세요"
         } else {
             "우클릭 → YT Music 열기"
         };
 
-        if self.marquee_title != title_str {
+        if st.update_version.is_none() && !st.needs_login && self.marquee_title != title_str {
             self.marquee_title = title_str.to_string();
             self.marquee_start = Instant::now();
         }
@@ -687,6 +777,194 @@ impl D2DOverlay {
                     .DrawRoundedRectangle(&card_rr, &self.brush, 1.0, None);
             }
 
+            if let Some(new_ver) = st.update_version {
+                self.marquee_active = false;
+                self.draw_update_prompt(&lay, &theme, new_ver, st.hover);
+            } else if st.needs_login {
+                self.marquee_active = false;
+                self.draw_login_prompt(&lay, &theme, st.hover == HitRegion::BtnLogin);
+            } else {
+                self.draw_player(&lay, &theme, st, title_str, artist_str);
+            }
+
+            let _ = self.rt.EndDraw(None, None);
+
+            // Present premultiplied BGRA DIB to Win32 Layered Window
+            let sz = SIZE {
+                cx: self.phys_w,
+                cy: self.phys_h,
+            };
+            let pt_src = POINT { x: 0, y: 0 };
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            let _ = UpdateLayeredWindow(
+                self.hwnd,
+                None,
+                None,
+                Some(&sz),
+                Some(self.mem_dc),
+                Some(&pt_src),
+                COLORREF(0),
+                Some(&blend),
+                ULW_ALPHA,
+            );
+        }
+    }
+
+    unsafe fn draw_prompt_title(&self, lay: &LayoutRects, theme: &Theme, message: &str) {
+        unsafe {
+            let msg_size = if lay.compact {
+                16.0
+            } else if lay.large {
+                20.0
+            } else {
+                18.0
+            };
+            if let Ok(fmt) = self.make_text_format(
+                msg_size,
+                DWRITE_FONT_WEIGHT_EXTRA_BOLD,
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+            ) {
+                let htext = HSTRING::from(message);
+                let w = (lay.login_text_box.right - lay.login_text_box.left).max(1.0);
+                let h = (lay.login_text_box.bottom - lay.login_text_box.top).max(1.0);
+                if let Ok(layout) = self
+                    .dwrite_factory
+                    .CreateTextLayout(&htext, &fmt, w, h)
+                {
+                    self.draw_layout_shadowed(
+                        &layout,
+                        lay.login_text_box.left,
+                        lay.login_text_box.top,
+                        theme.title,
+                        theme.text_shadow,
+                    );
+                }
+            }
+        }
+    }
+
+    unsafe fn draw_pill_button(
+        &self,
+        lay: &LayoutRects,
+        btn_rect: D2D_RECT_F,
+        label: &str,
+        bg: D2D1_COLOR_F,
+        border: D2D1_COLOR_F,
+        fg: D2D1_COLOR_F,
+    ) {
+        unsafe {
+            let btn_h = (btn_rect.bottom - btn_rect.top).max(1.0);
+            let btn_rad = btn_h * 0.5;
+            let btn_rr = D2D1_ROUNDED_RECT {
+                rect: btn_rect,
+                radiusX: btn_rad,
+                radiusY: btn_rad,
+            };
+            self.brush.SetColor(&bg);
+            self.rt.FillRoundedRectangle(&btn_rr, &self.brush);
+
+            self.brush.SetColor(&border);
+            self.rt
+                .DrawRoundedRectangle(&btn_rr, &self.brush, 1.0, None);
+
+            let btn_font_size = if lay.compact {
+                12.5
+            } else if lay.large {
+                14.5
+            } else {
+                13.5
+            };
+            if let Ok(fmt) = self.make_text_format(
+                btn_font_size,
+                DWRITE_FONT_WEIGHT_BOLD,
+                DWRITE_TEXT_ALIGNMENT_CENTER,
+            ) {
+                let htext = HSTRING::from(label);
+                let w = (btn_rect.right - btn_rect.left).max(1.0);
+                if let Ok(layout) = self
+                    .dwrite_factory
+                    .CreateTextLayout(&htext, &fmt, w, btn_h)
+                {
+                    self.draw_layout_shadowed(&layout, btn_rect.left, btn_rect.top, fg, false);
+                }
+            }
+        }
+    }
+
+    unsafe fn draw_login_prompt(&self, lay: &LayoutRects, theme: &Theme, hovered: bool) {
+        unsafe {
+            self.draw_prompt_title(lay, theme, "로그인이 필요합니다.");
+            let btn_bg = if hovered {
+                rgba(68, 68, 68, 1.0)
+            } else {
+                rgba(51, 51, 51, 0.96)
+            };
+            self.draw_pill_button(
+                lay,
+                lay.login_btn,
+                "로그인",
+                btn_bg,
+                rgba(102, 102, 102, 1.0),
+                rgba(255, 255, 255, 1.0),
+            );
+        }
+    }
+
+    unsafe fn draw_update_prompt(
+        &self,
+        lay: &LayoutRects,
+        theme: &Theme,
+        new_version: &str,
+        hover: HitRegion,
+    ) {
+        unsafe {
+            let msg = format!("새로운 버전(v{new_version})이 나왔습니다.");
+            self.draw_prompt_title(lay, theme, &msg);
+
+            let update_bg = if hover == HitRegion::BtnUpdate {
+                rgba(68, 68, 68, 1.0)
+            } else {
+                rgba(51, 51, 51, 0.96)
+            };
+            self.draw_pill_button(
+                lay,
+                lay.update_btn,
+                "업데이트",
+                update_bg,
+                rgba(102, 102, 102, 1.0),
+                rgba(255, 255, 255, 1.0),
+            );
+
+            let skip_bg = if hover == HitRegion::BtnSkipUpdate {
+                rgba(68, 68, 68, 0.84)
+            } else {
+                rgba(51, 51, 51, 0.56)
+            };
+            self.draw_pill_button(
+                lay,
+                lay.skip_update_btn,
+                "넘기기",
+                skip_bg,
+                rgba(128, 128, 128, 0.85),
+                rgba(240, 240, 245, 0.95),
+            );
+        }
+    }
+
+    unsafe fn draw_player(
+        &mut self,
+        lay: &LayoutRects,
+        theme: &Theme,
+        st: &OverlayRenderState<'_>,
+        title_str: &str,
+        artist_str: &str,
+    ) {
+        unsafe {
             // 2. Album Art
             if let Some(ref bmp) = self.art_bitmap {
                 self.rt.DrawBitmap(
@@ -1007,32 +1285,6 @@ impl D2DOverlay {
                     &self.brush,
                 );
             }
-
-            let _ = self.rt.EndDraw(None, None);
-
-            // Present premultiplied BGRA DIB to Win32 Layered Window
-            let sz = SIZE {
-                cx: self.phys_w,
-                cy: self.phys_h,
-            };
-            let pt_src = POINT { x: 0, y: 0 };
-            let blend = BLENDFUNCTION {
-                BlendOp: AC_SRC_OVER as u8,
-                BlendFlags: 0,
-                SourceConstantAlpha: 255,
-                AlphaFormat: AC_SRC_ALPHA as u8,
-            };
-            let _ = UpdateLayeredWindow(
-                self.hwnd,
-                None,
-                None,
-                Some(&sz),
-                Some(self.mem_dc),
-                Some(&pt_src),
-                COLORREF(0),
-                Some(&blend),
-                ULW_ALPHA,
-            );
         }
     }
 

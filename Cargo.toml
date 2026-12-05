@@ -1,6 +1,6 @@
 [package]
 name = "yt-music-overlay"
-version = "3.0.0"
+version = "0.1.0"
 edition = "2024"
 description = "Ultra-lightweight YouTube Music desktop player: Pure Win32 Direct2D transparent overlay + single diet WebView2"
 
@@ -21,6 +21,7 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_DirectWrite",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

@@ -3,12 +3,14 @@
 mod config;
 mod icon;
 mod overlay_d2d;
+mod updater;
 
 use config::AppConfig;
 use overlay_d2d::{
     cursor_pos_in_window_dip, fetch_rounded_bgra_art, set_click_through, D2DOverlay, HitRegion,
-    OverlayRenderState, TrackState,
+    OverlayPrompt, OverlayRenderState, TrackState,
 };
+use updater::UpdateInfo;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde::Deserialize;
 use std::fs;
@@ -57,6 +59,7 @@ enum UserEvent {
         width: u32,
         height: u32,
     },
+    UpdateAvailable(UpdateInfo),
     Ticker,
 }
 
@@ -93,7 +96,6 @@ struct MenuIds {
     ctx_bg_transparent: MenuId,
     ctx_bg_dark: MenuId,
     ctx_bg_light: MenuId,
-    ctx_bg_classic: MenuId,
     ctx_size_compact: MenuId,
     ctx_size_normal: MenuId,
     ctx_size_large: MenuId,
@@ -284,18 +286,15 @@ fn main() {
     let ctx_bg_transparent = CheckMenuItem::new(
         "완전 투명",
         true,
-        cfg.bg_style == "transparent"
-            || (cfg.bg_style != "dark" && cfg.bg_style != "light" && cfg.bg_style != "classic"),
+        cfg.bg_style == "transparent" || (cfg.bg_style != "dark" && cfg.bg_style != "light"),
         None,
     );
     let ctx_bg_dark = CheckMenuItem::new("반투명 다크", true, cfg.bg_style == "dark", None);
     let ctx_bg_light = CheckMenuItem::new("반투명 라이트", true, cfg.bg_style == "light", None);
-    let ctx_bg_classic =
-        CheckMenuItem::new("기본 카드 (default.html)", true, cfg.bg_style == "classic", None);
     let ctx_bg_submenu = Submenu::with_items(
         "배경 스타일",
         true,
-        &[&ctx_bg_transparent, &ctx_bg_dark, &ctx_bg_light, &ctx_bg_classic],
+        &[&ctx_bg_transparent, &ctx_bg_dark, &ctx_bg_light],
     )
     .expect("Failed to build bg submenu");
 
@@ -383,7 +382,6 @@ fn main() {
         ctx_bg_transparent: ctx_bg_transparent.id().clone(),
         ctx_bg_dark: ctx_bg_dark.id().clone(),
         ctx_bg_light: ctx_bg_light.id().clone(),
-        ctx_bg_classic: ctx_bg_classic.id().clone(),
         ctx_size_compact: ctx_size_compact.id().clone(),
         ctx_size_normal: ctx_size_normal.id().clone(),
         ctx_size_large: ctx_size_large.id().clone(),
@@ -420,11 +418,21 @@ fn main() {
     let mut requested_art_url = String::new();
     let mut last_marquee_draw = Instant::now();
 
-    // Auto-login & post-login refresh state
+    // Login prompt, update prompt & post-login refresh state
     let mut needs_login = false;
-    let mut auto_login_prompted = false;
+    let mut login_url = DEFAULT_SIGN_IN_URL.to_string();
     let mut awaiting_login_completion = false;
     let mut login_refreshed = false;
+    let mut available_update: Option<UpdateInfo> = None;
+
+    {
+        let update_proxy = proxy.clone();
+        thread::spawn(move || {
+            if let Some(info) = updater::check_latest_release() {
+                let _ = update_proxy.send_event(UserEvent::UpdateAvailable(info));
+            }
+        });
+    }
 
     let set_ytm_visibility = |visible: bool,
                               ytm_visible_flag: &mut bool,
@@ -456,6 +464,7 @@ fn main() {
         pointer_in_card: false,
         click_through_bg: cfg.click_through_bg,
         needs_login,
+        update_version: available_update.as_ref().map(|u| u.version.as_str()),
         display_volume: local_vol,
         display_muted: local_muted,
         display_progress: 0.0,
@@ -535,8 +544,15 @@ fn main() {
                     let y = position.y as f32 / scale;
                     cursor_dip = Some((x, y));
 
+                    let prompt = if available_update.is_some() {
+                        OverlayPrompt::Update
+                    } else if needs_login {
+                        OverlayPrompt::Login
+                    } else {
+                        OverlayPrompt::None
+                    };
                     let lay = overlay_d2d.layout(&cfg.overlay_size);
-                    let new_hover = lay.hit_test(x, y);
+                    let new_hover = lay.hit_test(x, y, prompt);
                     if new_hover != hover_region {
                         hover_region = new_hover;
                         needs_redraw = true;
@@ -562,7 +578,9 @@ fn main() {
                     hover_region = HitRegion::None;
                     needs_redraw = true;
                 }
-                WindowEvent::MouseWheel { delta, .. } if window_id == overlay_id => {
+                WindowEvent::MouseWheel { delta, .. }
+                    if window_id == overlay_id && !needs_login && available_update.is_none() =>
+                {
                     if let Some((x, y)) = cursor_dip {
                         let lay = overlay_d2d.layout(&cfg.overlay_size);
                         let vr = lay.vol_row;
@@ -595,8 +613,45 @@ fn main() {
                         }
                         (TaoMouseButton::Left, ElementState::Pressed) => {
                             if let Some((x, y)) = cursor_dip {
+                                let prompt = if available_update.is_some() {
+                                    OverlayPrompt::Update
+                                } else if needs_login {
+                                    OverlayPrompt::Login
+                                } else {
+                                    OverlayPrompt::None
+                                };
                                 let lay = overlay_d2d.layout(&cfg.overlay_size);
-                                match lay.hit_test(x, y) {
+                                match lay.hit_test(x, y, prompt) {
+                                    HitRegion::BtnUpdate => {
+                                        if let Some(info) = available_update.take() {
+                                            updater::open_url_in_browser(&info.release_url);
+                                            hover_region = HitRegion::None;
+                                            needs_redraw = true;
+                                        }
+                                    }
+                                    HitRegion::BtnSkipUpdate => {
+                                        available_update = None;
+                                        hover_region = HitRegion::None;
+                                        needs_redraw = true;
+                                    }
+                                    HitRegion::BtnLogin => {
+                                        awaiting_login_completion = true;
+                                        login_refreshed = false;
+                                        set_ytm_visibility(
+                                            true,
+                                            &mut ytm_visible,
+                                            &ytm_window,
+                                            &ytm_webview,
+                                            &ctx_toggle_ytm,
+                                            &tray_toggle_ytm,
+                                        );
+                                        let target = if login_url.is_empty() {
+                                            DEFAULT_SIGN_IN_URL
+                                        } else {
+                                            login_url.as_str()
+                                        };
+                                        let _ = ytm_webview.load_url(target);
+                                    }
                                     HitRegion::BtnPrev => {
                                         send_ytm_control(&ytm_webview, "prev", None);
                                     }
@@ -740,29 +795,21 @@ fn main() {
 
                             YtmMessage::AuthStatus(auth) => {
                                 if !auth.logged_in {
-                                    needs_login = true;
-                                    needs_redraw = true;
-                                    if !auto_login_prompted {
-                                        auto_login_prompted = true;
-                                        awaiting_login_completion = true;
-                                        login_refreshed = false;
-                                        set_ytm_visibility(
-                                            true,
-                                            &mut ytm_visible,
-                                            &ytm_window,
-                                            &ytm_webview,
-                                            &ctx_toggle_ytm,
-                                            &tray_toggle_ytm,
-                                        );
-                                        let target = if auth.sign_in_url.is_empty() {
-                                            DEFAULT_SIGN_IN_URL
-                                        } else {
-                                            auth.sign_in_url.as_str()
-                                        };
-                                        let _ = ytm_webview.load_url(target);
+                                    if !auth.sign_in_url.is_empty() {
+                                        login_url = auth.sign_in_url;
                                     }
+                                    if !needs_login {
+                                        needs_login = true;
+                                        dragging_vol = false;
+                                        seeking = false;
+                                        hover_region = HitRegion::None;
+                                    }
+                                    needs_redraw = true;
                                 } else {
-                                    needs_login = false;
+                                    if needs_login {
+                                        needs_login = false;
+                                        hover_region = HitRegion::None;
+                                    }
                                     needs_redraw = true;
                                     if awaiting_login_completion && !login_refreshed {
                                         awaiting_login_completion = false;
@@ -801,6 +848,14 @@ fn main() {
                     }
                 }
 
+                UserEvent::UpdateAvailable(info) => {
+                    available_update = Some(info);
+                    dragging_vol = false;
+                    seeking = false;
+                    hover_region = HitRegion::None;
+                    needs_redraw = true;
+                }
+
                 UserEvent::Ticker => {
                     if overlay_visible {
                         // 1. Dynamic cross-process click-through outside interactive controls
@@ -812,9 +867,17 @@ fn main() {
                                 if let Some((x, y)) =
                                     cursor_pos_in_window_dip(overlay_hwnd, scale)
                                 {
+                                    let prompt = if available_update.is_some() {
+                                        OverlayPrompt::Update
+                                    } else if needs_login {
+                                        OverlayPrompt::Login
+                                    } else {
+                                        OverlayPrompt::None
+                                    };
                                     let lay = overlay_d2d.layout(&cfg.overlay_size);
-                                    let hit = lay.hit_test(x, y);
-                                    let in_vol_row = x >= lay.vol_row.left
+                                    let hit = lay.hit_test(x, y, prompt);
+                                    let in_vol_row = prompt == OverlayPrompt::None
+                                        && x >= lay.vol_row.left
                                         && x <= lay.vol_row.right
                                         && y >= lay.vol_row.top
                                         && y <= lay.vol_row.bottom;
@@ -903,14 +966,11 @@ fn main() {
                     } else if id == &ids.ctx_bg_transparent
                         || id == &ids.ctx_bg_dark
                         || id == &ids.ctx_bg_light
-                        || id == &ids.ctx_bg_classic
                     {
                         let style = if id == &ids.ctx_bg_dark {
                             "dark"
                         } else if id == &ids.ctx_bg_light {
                             "light"
-                        } else if id == &ids.ctx_bg_classic {
-                            "classic"
                         } else {
                             "transparent"
                         };
@@ -918,7 +978,6 @@ fn main() {
                         ctx_bg_transparent.set_checked(style == "transparent");
                         ctx_bg_dark.set_checked(style == "dark");
                         ctx_bg_light.set_checked(style == "light");
-                        ctx_bg_classic.set_checked(style == "classic");
                         cfg.save();
                         needs_redraw = true;
                     } else if id == &ids.ctx_size_compact
@@ -995,6 +1054,7 @@ fn main() {
                 pointer_in_card: cursor_dip.is_some(),
                 click_through_bg: cfg.click_through_bg,
                 needs_login,
+                update_version: available_update.as_ref().map(|u| u.version.as_str()),
                 display_volume: local_vol,
                 display_muted: local_muted,
                 display_progress,

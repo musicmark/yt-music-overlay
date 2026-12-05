@@ -2,8 +2,12 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
+    #[serde(default = "default_app_version")]
+    pub app_version: String,
     pub overlay_x: Option<i32>,
     pub overlay_y: Option<i32>,
     #[serde(default = "default_true")]
@@ -22,16 +26,23 @@ pub struct AppConfig {
     pub ytm_height: u32,
 }
 
+// overlay_size: "compact", "normal", "large"
+// bg_style: "transparent", "dark", "light"
+
+fn default_app_version() -> String {
+    APP_VERSION.to_string()
+}
+
 fn default_true() -> bool {
     true
 }
 
 fn default_size() -> String {
-    "normal".to_string()
+    "compact".to_string()
 }
 
 fn default_bg_style() -> String {
-    "transparent".to_string()
+    "dark".to_string()
 }
 
 fn default_ytm_width() -> u32 {
@@ -45,6 +56,7 @@ fn default_ytm_height() -> u32 {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            app_version: default_app_version(),
             overlay_x: None,
             overlay_y: None,
             always_on_top: true,
@@ -77,11 +89,17 @@ impl AppConfig {
     pub fn load() -> Self {
         let path = Self::config_path();
         if let Ok(text) = fs::read_to_string(&path) {
-            if let Ok(cfg) = serde_json::from_str::<AppConfig>(&text) {
+            if let Ok(mut cfg) = serde_json::from_str::<AppConfig>(&text) {
+                if cfg.app_version != APP_VERSION {
+                    cfg.app_version = APP_VERSION.to_string();
+                    cfg.save();
+                }
                 return cfg;
             }
         }
-        Self::default()
+        let cfg = Self::default();
+        cfg.save();
+        cfg
     }
 
     pub fn save(&self) {
