@@ -15,6 +15,7 @@ use updater::UpdateInfo;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde::Deserialize;
 use std::fs;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -63,6 +64,9 @@ enum UserEvent {
         height: u32,
     },
     UpdateAvailable(UpdateInfo),
+    UpdateProgress(u8),
+    UpdateReadyToRestart(PathBuf),
+    UpdateFailed(String),
     Ticker,
 }
 
@@ -164,6 +168,22 @@ fn is_trusted_sign_in_url(url: &str) -> bool {
         && !url.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
+fn current_prompt(
+    update_progress: Option<u8>,
+    has_update: bool,
+    needs_login: bool,
+) -> OverlayPrompt {
+    if update_progress.is_some() {
+        OverlayPrompt::Updating
+    } else if has_update {
+        OverlayPrompt::Update
+    } else if needs_login {
+        OverlayPrompt::Login
+    } else {
+        OverlayPrompt::None
+    }
+}
+
 fn send_ytm_control(ytm_webview: &WebView, action: &str, value: Option<f64>) {
     let cmd = match value {
         Some(v) => serde_json::json!({ "action": action, "value": v }),
@@ -174,6 +194,7 @@ fn send_ytm_control(ytm_webview: &WebView, action: &str, value: Option<f64>) {
 }
 
 fn main() {
+    updater::handle_post_update_startup();
     let mut cfg = AppConfig::load();
     let reg_auto_start = autostart::sync_if_enabled();
     if cfg.auto_start != reg_auto_start {
@@ -490,6 +511,8 @@ fn main() {
     let mut awaiting_login_completion = false;
     let mut login_refreshed = false;
     let mut available_update: Option<UpdateInfo> = None;
+    let mut update_progress: Option<u8> = None;
+    let mut update_failed = false;
 
     {
         let update_proxy = proxy.clone();
@@ -532,6 +555,8 @@ fn main() {
         click_through_bg: cfg.click_through_bg,
         needs_login,
         update_version: available_update.as_ref().map(|u| u.version.as_str()),
+        update_progress,
+        update_failed,
         display_volume: local_vol,
         display_muted: local_muted,
         display_progress: 0.0,
@@ -541,6 +566,7 @@ fn main() {
     marquee_needed.store(overlay_d2d.marquee_active, Ordering::Relaxed);
 
     let art_proxy = proxy.clone();
+    let update_action_proxy = proxy.clone();
 
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
@@ -632,13 +658,8 @@ fn main() {
                     let y = position.y as f32 / scale;
                     cursor_dip = Some((x, y));
 
-                    let prompt = if available_update.is_some() {
-                        OverlayPrompt::Update
-                    } else if needs_login {
-                        OverlayPrompt::Login
-                    } else {
-                        OverlayPrompt::None
-                    };
+                    let prompt =
+                        current_prompt(update_progress, available_update.is_some(), needs_login);
                     let lay = overlay_d2d.layout(&cfg.overlay_size, &cfg.custom_style);
                     let new_hover = lay.hit_test(x, y, prompt);
                     if new_hover != hover_region {
@@ -667,7 +688,12 @@ fn main() {
                     needs_redraw = true;
                 }
                 WindowEvent::MouseWheel { delta, .. }
-                    if window_id == overlay_id && !needs_login && available_update.is_none() =>
+                    if window_id == overlay_id
+                        && current_prompt(
+                            update_progress,
+                            available_update.is_some(),
+                            needs_login,
+                        ) == OverlayPrompt::None =>
                 {
                     if let Some((x, y)) = cursor_dip {
                         let lay = overlay_d2d.layout(&cfg.overlay_size, &cfg.custom_style);
@@ -701,24 +727,57 @@ fn main() {
                         }
                         (TaoMouseButton::Left, ElementState::Pressed) => {
                             if let Some((x, y)) = cursor_dip {
-                                let prompt = if available_update.is_some() {
-                                    OverlayPrompt::Update
-                                } else if needs_login {
-                                    OverlayPrompt::Login
-                                } else {
-                                    OverlayPrompt::None
-                                };
+                                let prompt = current_prompt(
+                                    update_progress,
+                                    available_update.is_some(),
+                                    needs_login,
+                                );
                                 let lay = overlay_d2d.layout(&cfg.overlay_size, &cfg.custom_style);
                                 match lay.hit_test(x, y, prompt) {
-                                    HitRegion::BtnUpdate => {
-                                        if let Some(info) = available_update.take() {
-                                            updater::open_url_in_browser(&info.release_url);
-                                            hover_region = HitRegion::None;
-                                            needs_redraw = true;
+                                    HitRegion::BtnUpdate if update_progress.is_none() => {
+                                        if let Some(info) = available_update.clone() {
+                                            if info.exe_download_url.is_some() {
+                                                update_progress = Some(0);
+                                                update_failed = false;
+                                                hover_region = HitRegion::None;
+                                                needs_redraw = true;
+                                                let p = update_action_proxy.clone();
+                                                thread::spawn(move || {
+                                                    let p_prog = p.clone();
+                                                    match updater::download_and_replace_self(
+                                                        &info,
+                                                        move |pct| {
+                                                            let _ = p_prog.send_event(
+                                                                UserEvent::UpdateProgress(pct),
+                                                            );
+                                                        },
+                                                    ) {
+                                                        Ok(exe_path) => {
+                                                            let _ = p.send_event(
+                                                                UserEvent::UpdateReadyToRestart(
+                                                                    exe_path,
+                                                                ),
+                                                            );
+                                                        }
+                                                        Err(err) => {
+                                                            let _ = p.send_event(
+                                                                UserEvent::UpdateFailed(err),
+                                                            );
+                                                        }
+                                                    }
+                                                });
+                                            } else {
+                                                updater::open_url_in_browser(&info.release_url);
+                                                available_update = None;
+                                                update_failed = false;
+                                                hover_region = HitRegion::None;
+                                                needs_redraw = true;
+                                            }
                                         }
                                     }
-                                    HitRegion::BtnSkipUpdate => {
+                                    HitRegion::BtnSkipUpdate if update_progress.is_none() => {
                                         available_update = None;
+                                        update_failed = false;
                                         hover_region = HitRegion::None;
                                         needs_redraw = true;
                                     }
@@ -967,8 +1026,33 @@ fn main() {
 
                 UserEvent::UpdateAvailable(info) => {
                     available_update = Some(info);
+                    update_failed = false;
                     dragging_vol = false;
                     seeking = false;
+                    hover_region = HitRegion::None;
+                    needs_redraw = true;
+                }
+
+                UserEvent::UpdateProgress(pct) => {
+                    update_progress = Some(pct);
+                    needs_redraw = true;
+                }
+
+                UserEvent::UpdateReadyToRestart(exe_path) => {
+                    cfg.save();
+                    if updater::spawn_updated_binary(&exe_path).is_ok() {
+                        *control_flow = ControlFlow::Exit;
+                    } else {
+                        update_progress = None;
+                        update_failed = true;
+                        hover_region = HitRegion::None;
+                        needs_redraw = true;
+                    }
+                }
+
+                UserEvent::UpdateFailed(_err) => {
+                    update_progress = None;
+                    update_failed = true;
                     hover_region = HitRegion::None;
                     needs_redraw = true;
                 }
@@ -984,13 +1068,11 @@ fn main() {
                                 if let Some((x, y)) =
                                     cursor_pos_in_window_dip(overlay_hwnd, scale)
                                 {
-                                    let prompt = if available_update.is_some() {
-                                        OverlayPrompt::Update
-                                    } else if needs_login {
-                                        OverlayPrompt::Login
-                                    } else {
-                                        OverlayPrompt::None
-                                    };
+                                    let prompt = current_prompt(
+                                        update_progress,
+                                        available_update.is_some(),
+                                        needs_login,
+                                    );
                                     let lay =
                                         overlay_d2d.layout(&cfg.overlay_size, &cfg.custom_style);
                                     let hit = lay.hit_test(x, y, prompt);
@@ -1207,6 +1289,8 @@ fn main() {
                 click_through_bg: cfg.click_through_bg,
                 needs_login,
                 update_version: available_update.as_ref().map(|u| u.version.as_str()),
+                update_progress,
+                update_failed,
                 display_volume: local_vol,
                 display_muted: local_muted,
                 display_progress,

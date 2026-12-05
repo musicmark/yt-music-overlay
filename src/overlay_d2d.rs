@@ -107,6 +107,7 @@ pub enum OverlayPrompt {
     None,
     Login,
     Update,
+    Updating,
 }
 
 impl HitRegion {
@@ -357,6 +358,12 @@ impl LayoutRects {
                 if contains(self.skip_update_btn, x, y) {
                     return HitRegion::BtnSkipUpdate;
                 }
+                if contains(self.card, x, y) {
+                    return HitRegion::CardBackground;
+                }
+                return HitRegion::None;
+            }
+            OverlayPrompt::Updating => {
                 if contains(self.card, x, y) {
                     return HitRegion::CardBackground;
                 }
@@ -621,6 +628,8 @@ pub struct OverlayRenderState<'a> {
     pub click_through_bg: bool,
     pub needs_login: bool,
     pub update_version: Option<&'a str>,
+    pub update_progress: Option<u8>,
+    pub update_failed: bool,
     pub display_volume: f32,
     pub display_muted: bool,
     pub display_progress: f32, // 0..100
@@ -913,9 +922,12 @@ impl D2DOverlay {
                     .DrawRoundedRectangle(&card_rr, &self.brush, 1.0, None);
             }
 
-            if let Some(new_ver) = st.update_version {
+            if let Some(pct) = st.update_progress {
                 self.marquee_active = false;
-                self.draw_update_prompt(&lay, &theme, new_ver, st.hover);
+                self.draw_updating_progress(&lay, &theme, pct);
+            } else if let Some(new_ver) = st.update_version {
+                self.marquee_active = false;
+                self.draw_update_prompt(&lay, &theme, new_ver, st.update_failed, st.hover);
             } else if st.needs_login {
                 self.marquee_active = false;
                 self.draw_login_prompt(&lay, &theme, st.hover == HitRegion::BtnLogin);
@@ -1056,10 +1068,15 @@ impl D2DOverlay {
         lay: &LayoutRects,
         theme: &Theme,
         new_version: &str,
+        failed: bool,
         hover: HitRegion,
     ) {
         unsafe {
-            let msg = format!("새로운 버전(v{new_version})이 나왔습니다.");
+            let msg = if failed {
+                format!("업데이트 실패 (v{new_version}) — 다시 시도해 주세요.")
+            } else {
+                format!("새로운 버전(v{new_version})이 나왔습니다.")
+            };
             self.draw_prompt_title(lay, theme, &msg);
 
             let update_bg = if hover == HitRegion::BtnUpdate {
@@ -1070,7 +1087,7 @@ impl D2DOverlay {
             self.draw_pill_button(
                 lay,
                 lay.update_btn,
-                "업데이트",
+                if failed { "다시 시도" } else { "업데이트" },
                 update_bg,
                 rgba(102, 102, 102, 1.0),
                 rgba(255, 255, 255, 1.0),
@@ -1089,6 +1106,48 @@ impl D2DOverlay {
                 rgba(128, 128, 128, 0.85),
                 rgba(240, 240, 245, 0.95),
             );
+        }
+    }
+
+    unsafe fn draw_updating_progress(&self, lay: &LayoutRects, theme: &Theme, pct: u8) {
+        unsafe {
+            let msg = if pct >= 98 {
+                "업데이트 적용 및 재시작 중...".to_string()
+            } else {
+                format!("업데이트 다운로드 중... ({pct}%)")
+            };
+            self.draw_prompt_title(lay, theme, &msg);
+
+            let card_w = (lay.card.right - lay.card.left).max(80.0);
+            let bar_w = (card_w * 0.56).clamp(160.0, 320.0);
+            let bar_h = 8.0_f32;
+            let bar_cx = (lay.card.left + lay.card.right) * 0.5;
+            let bar_cy = (lay.update_btn.top + lay.update_btn.bottom) * 0.5;
+            let bar_rect = rect(
+                bar_cx - bar_w * 0.5,
+                bar_cy - bar_h * 0.5,
+                bar_cx + bar_w * 0.5,
+                bar_cy + bar_h * 0.5,
+            );
+            let bar_rr = D2D1_ROUNDED_RECT {
+                rect: bar_rect,
+                radiusX: bar_h * 0.5,
+                radiusY: bar_h * 0.5,
+            };
+            self.brush.SetColor(&theme.track_bg);
+            self.rt.FillRoundedRectangle(&bar_rr, &self.brush);
+
+            let ratio = (pct.min(100) as f32) / 100.0;
+            let fill_x = bar_rect.left + bar_w * ratio;
+            if fill_x > bar_rect.left + 1.0 {
+                let fill_rr = D2D1_ROUNDED_RECT {
+                    rect: rect(bar_rect.left, bar_rect.top, fill_x, bar_rect.bottom),
+                    radiusX: bar_h * 0.5,
+                    radiusY: bar_h * 0.5,
+                };
+                self.brush.SetColor(&theme.track_fill);
+                self.rt.FillRoundedRectangle(&fill_rr, &self.brush);
+            }
         }
     }
 
