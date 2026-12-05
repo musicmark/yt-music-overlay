@@ -16,6 +16,8 @@ pub struct AppConfig {
     pub position_locked: bool,
     #[serde(default)]
     pub click_through_bg: bool,
+    #[serde(default)]
+    pub auto_start: bool,
     #[serde(default = "default_size")]
     pub overlay_size: String,
     #[serde(default = "default_bg_style")]
@@ -62,6 +64,7 @@ impl Default for AppConfig {
             always_on_top: true,
             position_locked: false,
             click_through_bg: false,
+            auto_start: false,
             overlay_size: default_size(),
             bg_style: default_bg_style(),
             ytm_width: default_ytm_width(),

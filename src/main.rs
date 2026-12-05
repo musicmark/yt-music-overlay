@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod autostart;
 mod config;
 mod icon;
 mod overlay_d2d;
@@ -93,6 +94,7 @@ struct MenuIds {
     ctx_always_on_top: MenuId,
     ctx_lock_pos: MenuId,
     ctx_click_through: MenuId,
+    ctx_auto_start: MenuId,
     ctx_bg_transparent: MenuId,
     ctx_bg_dark: MenuId,
     ctx_bg_light: MenuId,
@@ -106,6 +108,7 @@ struct MenuIds {
     tray_toggle_ytm: MenuId,
     tray_toggle_overlay: MenuId,
     tray_click_through: MenuId,
+    tray_auto_start: MenuId,
     tray_reset_pos: MenuId,
     tray_play_pause: MenuId,
     tray_prev: MenuId,
@@ -157,6 +160,11 @@ fn send_ytm_control(ytm_webview: &WebView, action: &str, value: Option<f64>) {
 
 fn main() {
     let mut cfg = AppConfig::load();
+    let reg_auto_start = autostart::sync_if_enabled();
+    if cfg.auto_start != reg_auto_start {
+        cfg.auto_start = reg_auto_start;
+        cfg.save();
+    }
     let webview_dir = AppConfig::webview_data_dir();
     let _ = fs::create_dir_all(&webview_dir);
 
@@ -282,6 +290,8 @@ fn main() {
     let ctx_lock_pos = CheckMenuItem::new("위치 잠금", true, cfg.position_locked, None);
     let ctx_click_through =
         CheckMenuItem::new("버튼 외 입력 투과", true, cfg.click_through_bg, None);
+    let ctx_auto_start =
+        CheckMenuItem::new("Windows 시작 시 자동 실행", true, cfg.auto_start, None);
 
     let ctx_bg_transparent = CheckMenuItem::new(
         "완전 투명",
@@ -330,6 +340,7 @@ fn main() {
         &ctx_always_on_top,
         &ctx_lock_pos,
         &ctx_click_through,
+        &ctx_auto_start,
         &ctx_bg_submenu,
         &ctx_size_submenu,
         &ctx_reset_pos,
@@ -344,6 +355,8 @@ fn main() {
     let tray_toggle_overlay = MenuItem::new("오버레이 숨기기", true, None);
     let tray_click_through =
         CheckMenuItem::new("버튼 외 입력 투과", true, cfg.click_through_bg, None);
+    let tray_auto_start =
+        CheckMenuItem::new("Windows 시작 시 자동 실행", true, cfg.auto_start, None);
     let tray_reset_pos = MenuItem::new("오버레이 위치 초기화", true, None);
     let tray_play_pause = MenuItem::new("재생 / 일시정지", true, None);
     let tray_prev = MenuItem::new("이전 곡", true, None);
@@ -354,6 +367,7 @@ fn main() {
         &tray_toggle_ytm,
         &tray_toggle_overlay,
         &tray_click_through,
+        &tray_auto_start,
         &tray_reset_pos,
         &PredefinedMenuItem::separator(),
         &tray_play_pause,
@@ -379,6 +393,7 @@ fn main() {
         ctx_always_on_top: ctx_always_on_top.id().clone(),
         ctx_lock_pos: ctx_lock_pos.id().clone(),
         ctx_click_through: ctx_click_through.id().clone(),
+        ctx_auto_start: ctx_auto_start.id().clone(),
         ctx_bg_transparent: ctx_bg_transparent.id().clone(),
         ctx_bg_dark: ctx_bg_dark.id().clone(),
         ctx_bg_light: ctx_bg_light.id().clone(),
@@ -392,6 +407,7 @@ fn main() {
         tray_toggle_ytm: tray_toggle_ytm.id().clone(),
         tray_toggle_overlay: tray_toggle_overlay.id().clone(),
         tray_click_through: tray_click_through.id().clone(),
+        tray_auto_start: tray_auto_start.id().clone(),
         tray_reset_pos: tray_reset_pos.id().clone(),
         tray_play_pause: tray_play_pause.id().clone(),
         tray_prev: tray_prev.id().clone(),
@@ -963,6 +979,20 @@ fn main() {
                         set_click_through(overlay_hwnd, enabled);
                         cfg.save();
                         needs_redraw = true;
+                    } else if id == &ids.ctx_auto_start || id == &ids.tray_auto_start {
+                        let enabled = if id == &ids.ctx_auto_start {
+                            ctx_auto_start.is_checked()
+                        } else {
+                            tray_auto_start.is_checked()
+                        };
+                        let actual = match autostart::set_enabled(enabled) {
+                            Ok(()) => enabled,
+                            Err(_) => autostart::is_enabled(),
+                        };
+                        cfg.auto_start = actual;
+                        ctx_auto_start.set_checked(actual);
+                        tray_auto_start.set_checked(actual);
+                        cfg.save();
                     } else if id == &ids.ctx_bg_transparent
                         || id == &ids.ctx_bg_dark
                         || id == &ids.ctx_bg_light
