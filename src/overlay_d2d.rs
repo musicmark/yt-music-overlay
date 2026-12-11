@@ -435,14 +435,17 @@ fn cover_crop_rect(sw: f32, sh: f32, dw: f32, dh: f32) -> D2D_RECT_F {
     let sh = sh.max(1.0);
     let dst_aspect = (dw / dh.max(1.0)).max(0.05);
     let src_aspect = sw / sh;
-    if src_aspect > dst_aspect {
+    if (src_aspect - dst_aspect).abs() <= 1e-3 {
+        rect(0.0, 0.0, sw, sh)
+    } else if src_aspect > dst_aspect {
+        // Source is wider than destination: crop horizontally only, keep full height.
         let crop_w = (sh * dst_aspect).min(sw);
         let x0 = (sw - crop_w) * 0.5;
         rect(x0, 0.0, x0 + crop_w, sh)
     } else {
+        // Source is taller than destination: crop only bottom (keep top anchored), keep full width.
         let crop_h = (sw / dst_aspect).min(sh);
-        let y0 = (sh - crop_h) * 0.5;
-        rect(0.0, y0, sw, y0 + crop_h)
+        rect(0.0, 0.0, sw, crop_h)
     }
 }
 
@@ -1846,7 +1849,28 @@ pub fn fetch_rounded_bgra_art(url: &str) -> Option<(Vec<u8>, u32, u32)> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_trusted_artwork_url;
+    use super::*;
+
+    #[test]
+    fn cover_crop_crops_single_vertical_edge_only() {
+        // Same ratio (1:1 -> 1:1): no crop on any side
+        let r_same = cover_crop_rect(544.0, 544.0, 62.0, 62.0);
+        assert_eq!((r_same.left, r_same.top, r_same.right, r_same.bottom), (0.0, 0.0, 544.0, 544.0));
+
+        // Taller source into wider box (1:1 -> 16:9): full width, top kept (0.0), only bottom cropped
+        let r_wide = cover_crop_rect(544.0, 544.0, 160.0, 90.0);
+        assert_eq!(r_wide.left, 0.0);
+        assert_eq!(r_wide.right, 544.0);
+        assert_eq!(r_wide.top, 0.0);
+        assert!((r_wide.bottom - 306.0).abs() < 0.01);
+
+        // Wider source into square box (16:9 -> 1:1): full height, left/right cropped only
+        let r_sq = cover_crop_rect(1280.0, 720.0, 62.0, 62.0);
+        assert_eq!(r_sq.top, 0.0);
+        assert_eq!(r_sq.bottom, 720.0);
+        assert!((r_sq.left - 280.0).abs() < 0.01);
+        assert!((r_sq.right - 1000.0).abs() < 0.01);
+    }
 
     #[test]
     fn validates_artwork_hosts() {

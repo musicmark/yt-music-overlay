@@ -1,5 +1,5 @@
 ﻿#define MyAppName "YT Music Overlay"
-#define MyAppVersion "0.2.2"
+#define MyAppVersion "0.2.3"
 #define MyAppPublisher "musicmark"
 #define MyAppURL "https://github.com/musicmark/yt-music-overlay"
 #define MyAppExeName "yt-music-overlay.exe"
@@ -24,6 +24,7 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
+SetupIconFile=..\assets\app.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 
 [Languages]
