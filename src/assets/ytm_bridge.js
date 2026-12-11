@@ -119,6 +119,52 @@
         return null;
     }
 
+    function pickBestPlayerThumbnail(thumbs) {
+        if (!Array.isArray(thumbs) || thumbs.length === 0) return '';
+        const valid = thumbs.filter(
+            (t) => t && typeof t.url === 'string' && t.url.startsWith('http')
+        );
+        if (valid.length === 0) return '';
+
+        // On i.ytimg.com, skip 4:3 letterboxed thumbnails (480x360 / 640x480) if true 16:9 exists
+        const nonLetterbox = valid.filter((t) => {
+            if (!t.url.includes('i.ytimg.com')) return true;
+            const w = Number(t.width) || 0;
+            const h = Number(t.height) || 0;
+            if (w <= 0 || h <= 0) return true;
+            return w / h > 1.5;
+        });
+        const pool = nonLetterbox.length > 0 ? nonLetterbox : valid;
+
+        let best = pool[pool.length - 1];
+        let bestScore = -1;
+        for (const item of pool) {
+            const score = (Number(item.width) || 0) * (Number(item.height) || 0);
+            if (score >= bestScore) {
+                bestScore = score;
+                best = item;
+            }
+        }
+        return best && best.url ? best.url : '';
+    }
+
+    function getPlayerArtwork(api) {
+        if (!api || typeof api.getPlayerResponse !== 'function') return '';
+        try {
+            const resp = api.getPlayerResponse();
+            const vd = resp && resp.videoDetails;
+            if (!vd || !vd.thumbnail || !Array.isArray(vd.thumbnail.thumbnails)) return '';
+            const curId =
+                typeof api.getVideoData === 'function' && api.getVideoData()
+                    ? api.getVideoData().video_id
+                    : '';
+            if (curId && vd.videoId && vd.videoId !== curId) return '';
+            return pickBestPlayerThumbnail(vd.thumbnail.thumbnails);
+        } catch (_) {
+            return '';
+        }
+    }
+
     function pickBestArtwork(artworks) {
         if (!Array.isArray(artworks) || artworks.length === 0) return '';
         let best = artworks[artworks.length - 1];
@@ -213,7 +259,20 @@
             artist = extractArtistFromDom(bar);
         }
 
-        let artwork = ms ? pickBestArtwork(ms.artwork) : '';
+        // Prefer uncropped original thumbnail from playerResponse (keeps true 16:9 for MVs/videos
+        // and true 1:1 for album covers, instead of mediaSession's pre-cropped square artwork)
+        let artwork = getPlayerArtwork(api);
+        if (!artwork && bar) {
+            const img =
+                bar.querySelector('img.image.ytmusic-player-bar') ||
+                bar.querySelector('.thumbnail-image-wrapper img');
+            if (img && img.src && img.src.startsWith('http') && img.src.includes('i.ytimg.com')) {
+                artwork = img.src;
+            }
+        }
+        if (!artwork && ms) {
+            artwork = pickBestArtwork(ms.artwork);
+        }
         if (!artwork && bar) {
             const img =
                 bar.querySelector('img.image.ytmusic-player-bar') ||
